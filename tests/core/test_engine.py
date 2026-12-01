@@ -3,12 +3,16 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import faster_whisper
+import numpy as np
 import pytest
 from aTrain_core import engine
 from aTrain_core.backends import crisper_transformers
 from aTrain_core.backends.common import group_word_segments
 from aTrain_core.outputs import finalize
 from aTrain_core.settings import ComputeType, Device, ModelKey, validate_job_settings
+from faster_whisper import vad
+from faster_whisper.audio import decode_audio
 
 
 def key(model: str) -> ModelKey:
@@ -82,6 +86,24 @@ def test_faster_whisper_transcriber_keeps_segments_without_word_timestamps():
     assert calls[0]["language"] is None and calls[0]["condition_on_previous_text"] is True
     assert progress == {"task": "Transcribe", "current": 3.0, "total": 3.0}
     assert "Segment without word timestamps kept as one word: 1.5s" in log
+
+
+def test_vad_keeps_phone_quality_speech(monkeypatch):
+    """#383. Keep this test when the Silero v6.2 override is removed."""
+    monkeypatch.setattr(vad, "get_assets_path", vad.get_assets_path)  # restored afterwards
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda **kwargs: None)
+    engine.FasterWhisperTranscriber(key("tiny"), Path("/models/x"))
+    audio = decode_audio(str(Path(__file__).parents[1] / "fixtures" / "wer_lagarde.mp3"))
+    spectrum, hz = np.fft.rfft(audio), len(audio) / 16000
+    spectrum[: int(300 * hz)] = spectrum[int(3400 * hz) :] = 0  # phone band
+    chunks = vad.get_speech_timestamps(np.fft.irfft(spectrum, len(audio)).astype(np.float32))
+    # Of 878 s, Silero v6 keeps 802 s and v6.2 keeps 853 s.
+    assert sum(chunk["end"] - chunk["start"] for chunk in chunks) / 16000 > 840
+
+
+def test_vad_override_is_only_for_faster_whisper_1_2_1():
+    # If this fails, remove this test and the override (search for silero and get_assets_path).
+    assert faster_whisper.__version__ == "1.2.1", "Remove the Silero v6.2 override (#383)"
 
 
 def test_crisper_transcribe_with_model_logs_ignored_settings():
