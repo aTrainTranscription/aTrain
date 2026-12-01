@@ -48,7 +48,7 @@ def input_file() -> CustomUpload:
         return uploader
 
     with file_column:
-        file_label = ui.label("No file selected").classes("text-sm text-gray-500")
+        file_label = ui.label("No file selected").classes("text-sm text-gray-500 wrap-anywhere")
 
     uploader.selected_content = None
     uploader.selected_name = None
