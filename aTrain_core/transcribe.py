@@ -4,7 +4,7 @@ import warnings
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
-from multiprocessing.managers import DictProxy
+from multiprocessing.managers import DictProxy, SyncManager
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +35,7 @@ from aTrain_core.outputs import (
     write_logfile,
 )
 from aTrain_core.settings import Device, ModelKey, Settings
+from aTrain_core.watchdog import start_parent_watchdog
 
 
 def prepare_transcription(file: Path) -> tuple[Path, str, str]:
@@ -108,7 +109,9 @@ def run_in_process(target: Callable, **kwargs):
     The child is spawned, never forked: a forked child cannot initialise CUDA once the
     parent has touched it, e.g. through torch.cuda.is_available() in check_device()."""
     context = multiprocessing.get_context("spawn")
-    with context.Manager() as manager:
+    manager = SyncManager(ctx=context)
+    manager.start(start_parent_watchdog)  # context.Manager() takes no initializer
+    with manager:
         returnDict = manager.dict()
         p = context.Process(
             target=_run_and_report,
@@ -133,6 +136,7 @@ def run_in_process(target: Callable, **kwargs):
 
 def _run_and_report(target: Callable, kwargs: dict, returnDict: DictProxy) -> None:
     """Entry point of the child process started by run_in_process."""
+    start_parent_watchdog()
     try:
         returnDict["result"] = target(**kwargs)
     except Exception as error:

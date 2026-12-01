@@ -6,8 +6,11 @@ No GPU needed: run_in_process is tested with stdlib targets, the GPU routing wit
 import json
 import multiprocessing
 import os
+import subprocess
+import sys
 
 import numpy as np
+import psutil
 import pytest
 from aTrain_core import transcribe
 from aTrain_core.settings import ComputeType, Device, Settings
@@ -29,6 +32,32 @@ def test_run_in_process_reraises_error():
 def test_run_in_process_reports_crashed_child():
     with pytest.raises(RuntimeError, match="ended unexpectedly"):
         transcribe.run_in_process(os.abort)
+
+
+WORKER = """
+from functools import partial
+from aTrain_core import transcribe
+
+busy = "import time; print('busy', flush=True); time.sleep(60)"
+transcribe.run_in_process(partial(exec, busy))
+"""
+
+
+def test_run_in_process_leaves_nothing_running_when_the_worker_is_killed():
+    # Stop and closing the window kill the worker, so it can't clean up its children.
+    worker = subprocess.Popen([sys.executable, "-c", WORKER], stdout=subprocess.PIPE, text=True)
+    try:
+        assert worker.stdout.readline() == "busy\n"
+        children = psutil.Process(worker.pid).children(recursive=True)
+    finally:
+        worker.kill()
+        worker.wait(10)
+
+    assert len(children) >= 2  # the child and its manager
+    _, alive = psutil.wait_procs(children, timeout=10)
+    for process in alive:
+        process.kill()
+    assert not alive
 
 
 def _read_marker():
