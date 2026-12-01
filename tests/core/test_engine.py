@@ -86,7 +86,7 @@ def test_faster_whisper_transcriber_keeps_segments_without_word_timestamps():
 
 def test_crisper_transcribe_with_model_logs_ignored_settings():
     result = SimpleNamespace(words=[word("Hi", 0.0, 0.3)], text="Hi")
-    model = SimpleNamespace(transcribe=lambda *args, **kwargs: result)
+    model = SimpleNamespace(transcribe=lambda *args, **kwargs: result, _engine=SimpleNamespace())
     log, progress = [], {}
 
     transcript = crisper_transformers.transcribe_with_model(
