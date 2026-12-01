@@ -58,8 +58,11 @@ class FasterWhisperTranscriber:
     backend = "faster-whisper"
 
     def __init__(self, key: ModelKey, model_path: Path):
+        import onnxruntime
         from faster_whisper import WhisperModel
 
+        # ORT_DISABLE_TELEMETRY (globals.py) has no effect on Windows.
+        onnxruntime.disable_telemetry_events()
         self._model_type = load_model_config_file()[key.model]["type"]
         self._model = WhisperModel(
             model_size_or_path=model_path.as_posix(),
