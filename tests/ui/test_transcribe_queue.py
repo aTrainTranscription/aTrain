@@ -395,7 +395,7 @@ async def test_the_desktop_window_picks_paths(service, selections, tmp_path, use
         await selections[-1].browse_files()
 
     assert selections[-1].paths == [tmp_path / "a.mp3"]
-    assert not any(service.store.uploads_root.glob("*"))
+    assert not any(service.store.jobs_root.glob("*"))
 
 
 async def test_browser_files_are_uploaded_when_added(service, selections, user: User):
@@ -408,15 +408,15 @@ async def test_browser_files_are_uploaded_when_added(service, selections, user: 
         await selection.uploaded(SimpleNamespace(files=files))
     staged = list(selection.paths)
     selection.remove(0)  # deletes its uploaded copy
-    assert not staged[0].parent.exists()
+    assert not staged[0].parent.parent.exists()
     with user:
         await selection.submit()
 
     jobs = service.jobs()
     assert [spec.display_name for spec, _ in jobs] == ["b", "c"]
-    assert [spec.id for spec, _ in jobs] == [path.parent.name for path in staged[1:]]
+    assert all(spec.source.read_bytes() == b"audio" for spec, _ in jobs)
     assert all(
-        spec.source == service.store.work_dir(spec.id) / "input" / spec.display_name
+        spec.source == service.store.job_dir(spec.id) / "input" / spec.display_name
         for spec, _ in jobs
     )
     assert selection.paths == [] and selection.uploads == set()

@@ -11,7 +11,7 @@ from nicegui import app, events, run, ui
 
 class FileSelection:
     """The files for the next jobs, as paths: picked, a folder, or browser files,
-    which the hidden uploader uploads into the queue's upload folder as soon as they are
+    which the hidden uploader uploads into their job folders as soon as they are
     added. `native`: a desktop window, whose dialogs give paths
     (`portal`: through the desktop portal, in the Linux window)."""
 
@@ -68,7 +68,7 @@ class FileSelection:
     def _discard(self, path: Path) -> None:
         if path in self.uploads:
             self.uploads.discard(path)
-            shutil.rmtree(path.parent, ignore_errors=True)
+            shutil.rmtree(path.parent.parent, ignore_errors=True)  # its job folder
 
     # --- picking, uploading and dropping ------------------------------------------------
 
