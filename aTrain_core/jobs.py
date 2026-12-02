@@ -256,7 +256,8 @@ class QueueLockedError(Exception):
 
 class QueueLock:
     """OS-level lock on queue/.lock, held by the process that runs the queue.
-    The OS releases it when that process dies."""
+    The OS releases it once that process and every child it forked have exited,
+    so start the queue's child processes with `spawn`."""
 
     def __init__(self, root: Path):
         self.root = root
