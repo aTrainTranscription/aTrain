@@ -35,6 +35,22 @@ def _suppress_encoder_attentions(model) -> None:
     encoder._atrain_encoder_attentions_suppressed = True
 
 
+def _report_progress(model, audio, progress: MutableMapping) -> None:
+    """Report each audio section; CrisperWhisper extracts its features before transcribing it."""
+    from crisperwhisper.longform.base import LongformConfig, make_chunks
+
+    engine = model._engine
+    total = len(make_chunks(audio, LongformConfig()))
+    sections = iter(range(total))
+
+    def extract(chunk):
+        progress["current"] = next(sections, total)
+        return type(engine).extract_features_with_mel(engine, chunk)
+
+    progress["total"] = total
+    engine.extract_features_with_mel = extract
+
+
 def load_model(model_path: Path, device: Device, compute_type: ComputeType, cpu_threads: int):
     """Load CrisperWhisper once, so several recordings can be transcribed with it."""
     # Import lazily so the normal faster-whisper path neither initializes nor
@@ -77,7 +93,7 @@ def transcribe_with_model(
 
     progress["task"] = "Transcribe"
     progress["current"] = 0
-    progress["total"] = 1
+    _report_progress(model, audio, progress)
     result = model.transcribe(
         audio,
         sr=SAMPLING_RATE,
@@ -93,5 +109,5 @@ def transcribe_with_model(
     words = result.words or []
     if result.words is None and result.text.strip():
         raise RuntimeError("CrisperWhisper returned no word timestamps.")
-    progress["current"] = 1
+    progress["current"] = progress["total"]
     return {"segments": words_to_segments(words)}
