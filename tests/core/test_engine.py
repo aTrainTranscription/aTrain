@@ -108,7 +108,7 @@ def test_vad_override_is_only_for_faster_whisper_1_2_1():
 
 def test_crisper_transcribe_with_model_logs_ignored_settings():
     result = SimpleNamespace(words=[word("Hi", 0.0, 0.3)], text="Hi")
-    model = SimpleNamespace(transcribe=lambda *args, **kwargs: result)
+    model = SimpleNamespace(transcribe=lambda *args, **kwargs: result, _engine=SimpleNamespace())
     log, progress = [], {}
 
     transcript = crisper_transformers.transcribe_with_model(
