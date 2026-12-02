@@ -171,20 +171,18 @@ async def test_archive_delete_all_dialog_confirm_clears_directory(user: User, ar
     assert list(archive_root.iterdir()) == []
 
 
-async def test_delete_all_clears_queue_uploads_and_pending_files(
-    user: User, archive_root, tmp_path
-):
+async def test_delete_all_clears_queue_and_job_folders(user: User, archive_root, tmp_path):
     service = await queue_ui.get_queue_service()
     service.pause()
     source = tmp_path / "original.mp3"
     source.write_bytes(b"audio")
-    staged = service.store.uploads_root / "upload" / "uploaded.mp3"
+    staged = service.store.job_dir("upload") / "input" / "uploaded.mp3"
     staged.parent.mkdir(parents=True)
     staged.write_bytes(b"uploaded audio")
     service.enqueue([make_spec(id="native", source=source), make_spec(id="upload", source=staged)])
     service.store.update("upload", status=JobStatus.FAILED)
-    (service.store.work_dir("upload") / "raw_transcript.json").write_text("checkpoint")
-    (service.store.uploads_root / "unsubmitted").mkdir()
+    (service.store.job_dir("upload") / "raw_transcript.json").write_text("checkpoint")
+    (service.store.job_dir("unsubmitted") / "input").mkdir(parents=True)
     _seed(archive_root, "finished")
     await user.open("/archive")
 
@@ -195,6 +193,7 @@ async def test_delete_all_clears_queue_uploads_and_pending_files(
 
     assert service.jobs() == []
     assert list(archive_root.iterdir()) == []
+    assert not service.store.jobs_root.exists()
     assert source.read_bytes() == b"audio"
     assert service.paused  # preserve the user's pause setting
 

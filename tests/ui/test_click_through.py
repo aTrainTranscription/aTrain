@@ -13,6 +13,7 @@ from typing import cast
 import aTrain_core.transcribe  # noqa: F401  pre-import so the splash import is instant
 from aTrain.utils import queue_ui
 from aTrain.utils.transcription import stage_upload, start_paths
+from aTrain_core.jobs import JobStore
 from aTrain_core.load_resources import get_model
 from nicegui import app, events, ui
 from nicegui.testing import User
@@ -76,7 +77,7 @@ async def test_large_upload_is_staged_from_disk(tmp_path, monkeypatch):
     """
     source = tmp_path / "upload.tmp"
     source.write_bytes(FIXTURE.read_bytes())
-    store = SimpleNamespace(uploads_root=tmp_path / "uploads")
+    store = JobStore(tmp_path / "queue", tmp_path / "transcriptions")
 
     async def service():
         return SimpleNamespace(store=store)
@@ -88,4 +89,5 @@ async def test_large_upload_is_staged_from_disk(tmp_path, monkeypatch):
     )
 
     assert staged.read_bytes() == FIXTURE.read_bytes()
-    assert staged.name == "recording.mp3" and staged.parent.parent == store.uploads_root
+    assert staged.name == "recording.mp3" and staged.parent.name == "input"
+    assert staged.parent.parent.parent == store.jobs_root
