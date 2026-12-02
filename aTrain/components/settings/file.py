@@ -2,7 +2,7 @@ import os
 
 from aTrain_core.globals import FLATPAK, LINUX, MACOS
 from aTrain_core.settings import load_formats
-from nicegui import app, ui
+from nicegui import app, run, ui
 
 
 class CustomUpload(ui.upload):
@@ -48,7 +48,7 @@ def input_file() -> CustomUpload:
         return uploader
 
     with file_column:
-        file_label = ui.label("No file selected").classes("text-sm text-gray-500")
+        file_label = ui.label("No file selected").classes("text-sm text-gray-500 wrap-anywhere")
 
     uploader.selected_content = None
     uploader.selected_name = None
@@ -127,7 +127,13 @@ def input_file() -> CustomUpload:
             paths = await app.native.main_window.create_file_dialog()
             path = paths[0] if paths else None
         else:
-            path = pick_file_native()
+            # The portal call blocks until the dialog closes. In a thread, the
+            # server keeps answering and the window stays connected.
+            select_button.disable()
+            try:
+                path = await run.io_bound(pick_file_native)
+            finally:
+                select_button.enable()
         if not path:
             return
         uploader.selected_path = path

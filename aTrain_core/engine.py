@@ -58,8 +58,10 @@ class FasterWhisperTranscriber:
     backend = "faster-whisper"
 
     def __init__(self, key: ModelKey, model_path: Path):
-        from faster_whisper import WhisperModel
+        from faster_whisper import WhisperModel, vad
 
+        # Silero v6.2: the v6 model in faster-whisper 1.2.1 drops phone-quality speech (#383).
+        vad.get_assets_path = lambda: Path(__file__).parent / "data"
         self._model_type = load_model_config_file()[key.model]["type"]
         self._model = WhisperModel(
             model_size_or_path=model_path.as_posix(),
