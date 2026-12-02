@@ -2,6 +2,7 @@
 QueueService on a temporary store (it never starts a child)."""
 
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -396,6 +397,34 @@ async def test_dropped_files_are_added_in_the_desktop_app(
     await until(lambda: selections[-1].paths == expected)
     await user.should_see("2 files selected")
     await user.should_see("aTrain can't open gone.mp3.")
+
+
+async def test_an_open_portal_dialog_does_not_block_the_ui(
+    service, desktop, selections, tmp_path, user: User, monkeypatch
+):
+    """#380: the portal call ran on the event loop, so the window lost its connection
+    while the dialog was open."""
+    opened, close, calls = threading.Event(), threading.Event(), []
+
+    def pick_native(folder):
+        calls.append(folder)
+        opened.set()
+        close.wait(timeout=3)  # the timeout ends the test if this blocks the UI
+        return [str(tmp_path / "a.mp3")]
+
+    monkeypatch.setattr(file_selection, "pick_native", pick_native)
+    await open_page(user)
+    selection = selections[-1]
+
+    with user:
+        picking = asyncio.create_task(selection.browse_files())
+        await until(opened.is_set)
+        await selection.browse_files()  # a second click opens no second dialog
+    assert not picking.done() and calls == [False]
+
+    close.set()
+    await picking
+    assert selection.paths == [tmp_path / "a.mp3"]
 
 
 async def test_an_unreadable_drop_in_a_flatpak_opens_the_chooser_there(
