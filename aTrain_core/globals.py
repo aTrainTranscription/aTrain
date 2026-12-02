@@ -107,7 +107,7 @@ def create_file_id(file_path, timestamp):
     return (timestamp + "-" + short_base_name).rstrip(". ")  # Windows drops these from folder names
 
 
-def claim_file_id(file_path, timestamp, transcript_root=TRANSCRIPT_DIR) -> str:
+def claim_file_id(file_path, timestamp, transcript_root: Path) -> str:
     """Create a new archive folder and return its file_id, so two transcriptions never
     share one (also across processes)."""
     base_file_id = create_file_id(file_path, timestamp)

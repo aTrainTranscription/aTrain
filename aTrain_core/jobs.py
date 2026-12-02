@@ -18,7 +18,7 @@ from typing import Any
 from filelock import FileLock, Timeout
 from werkzeug.utils import secure_filename
 
-from aTrain_core.globals import TIMESTAMP_FORMAT, TRANSCRIPT_DIR, claim_file_id, write_json_atomic
+from aTrain_core.globals import TIMESTAMP_FORMAT, claim_file_id, write_json_atomic
 from aTrain_core.settings import ComputeType, Device, ModelKey, Settings
 
 SCHEMA_VERSION = 1
@@ -135,7 +135,7 @@ class JobStore:
     """The queue on disk: one queue.json under `root`, rewritten atomically on every change.
     List order is queue order."""
 
-    def __init__(self, root: Path, transcript_root: Path = TRANSCRIPT_DIR):
+    def __init__(self, root: Path, transcript_root: Path):
         self.root = root
         self.path = root / QUEUE_FILENAME
         self.transcript_root = transcript_root
