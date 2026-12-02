@@ -26,7 +26,7 @@ from werkzeug.utils import secure_filename
 
 from aTrain_core import engine, outputs
 from aTrain_core.engine import transcription_with_progress_bar  # noqa: F401  public name
-from aTrain_core.globals import TIMESTAMP_FORMAT
+from aTrain_core.globals import QUEUE_JOBS_DIR, TIMESTAMP_FORMAT
 from aTrain_core.load_resources import get_model
 from aTrain_core.outputs import (
     claim_file_id,
@@ -43,7 +43,7 @@ def prepare_transcription(file: Path) -> tuple[Path, str, str]:
 
     timestamp = datetime.now().strftime(TIMESTAMP_FORMAT)
     file = file.with_name(secure_filename(file.name))
-    file_id = claim_file_id(file, timestamp, outputs.TRANSCRIPT_DIR)
+    file_id = claim_file_id(file, timestamp, outputs.TRANSCRIPT_DIR, QUEUE_JOBS_DIR)
     write_logfile(f"File ID created: {file_id}", file_id)
     return file, file_id, timestamp
 

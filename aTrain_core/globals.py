@@ -92,6 +92,8 @@ def is_packaged_model(model: str) -> bool:
 
 
 TRANSCRIPT_DIR = ATRAIN_DIR / "transcriptions"
+QUEUE_DIR = ATRAIN_DIR / "queue"
+QUEUE_JOBS_DIR = QUEUE_DIR / "jobs"  # one folder per queued job, named by its file id
 METADATA_FILENAME = "metadata.txt"
 LOG_FILENAME = "log.txt"
 TIMESTAMP_FORMAT = "%Y-%m-%d %H-%M-%S"
@@ -107,15 +109,17 @@ def create_file_id(file_path, timestamp):
     return (timestamp + "-" + short_base_name).rstrip(". ")  # Windows drops these from folder names
 
 
-def claim_file_id(file_path, timestamp, transcript_root: Path) -> str:
-    """Create a new archive folder and return its file_id, so two transcriptions never
-    share one (also across processes)."""
+def claim_file_id(file_path, timestamp, root: Path, *also_free_in: Path) -> str:
+    """Create the folder root/<file_id> and return its file_id, so two transcriptions never
+    share one (also across processes). Skips ids that exist in `also_free_in`."""
     base_file_id = create_file_id(file_path, timestamp)
-    os.makedirs(transcript_root, exist_ok=True)
+    os.makedirs(root, exist_ok=True)
     file_id, suffix = base_file_id, 1
     while True:
         try:
-            os.makedirs(os.path.join(transcript_root, file_id))
+            if any((other / file_id).exists() for other in also_free_in):
+                raise FileExistsError(file_id)
+            os.makedirs(os.path.join(root, file_id))
             return file_id
         except FileExistsError:
             suffix += 1

@@ -23,6 +23,7 @@ from aTrain_core.settings import ComputeType, Device, ModelKey, Settings
 
 SCHEMA_VERSION = 1
 QUEUE_FILENAME = "queue.json"
+JOBS_DIRNAME = "jobs"
 LOCK_FILENAME = ".lock"
 
 
@@ -30,8 +31,8 @@ LOCK_FILENAME = ".lock"
 class JobSpec:
     """What to do. Fixed once the job is created; all settings are captured when it is added."""
 
-    id: str  # uuid4 hex
-    source: Path  # absolute; browser uploads live in the job's .pending/input/
+    id: str  # file id: names the job's folder in queue/jobs/ and later in transcriptions/
+    source: Path  # absolute; browser uploads live in the job's input/ folder
     display_name: str  # original file name
     model: str
     language: str
@@ -48,10 +49,10 @@ class JobSpec:
     def model_key(self) -> ModelKey:
         return ModelKey(self.model, self.device, self.compute_type, self.cpu_threads)
 
-    def to_settings(self, *, file_id: str, timestamp: str, progress) -> Settings:
+    def to_settings(self, *, timestamp: str, progress) -> Settings:
         return Settings(
             file=self.source,
-            file_id=file_id,
+            file_id=self.id,
             file_name=self.display_name,
             model=self.model,
             language=self.language,
@@ -88,7 +89,7 @@ class JobSpec:
 class JobStatus(StrEnum):
     QUEUED = auto()  # waiting; its checkpoints are reused when it runs
     RUNNING = auto()  # its transcription or speaker detection child is running
-    DONE = auto()  # archive folder complete
+    DONE = auto()  # transcriptions/<id>/ complete
     FAILED = auto()
     CANCELLED = auto()
 
@@ -107,7 +108,6 @@ class JobState:
     """Where the job is. Owned by the queue service."""
 
     status: JobStatus = JobStatus.QUEUED
-    file_id: str | None = None  # final archive folder, reserved before processing
     started_at: str | None = None  # metadata timestamp of the current run
     finished_at: str | None = None
     audio_duration: int | None = None
@@ -138,13 +138,25 @@ class JobStore:
     def __init__(self, root: Path, transcript_root: Path):
         self.root = root
         self.path = root / QUEUE_FILENAME
+        self.jobs_root = root / JOBS_DIRNAME
         self.transcript_root = transcript_root
-        self.uploads_root = self.transcript_root / ".uploads"
         self._jobs: list[tuple[JobSpec, JobState]] = self._load()
 
     def reload(self) -> None:
         """Read queue.json again, e.g. after taking the queue lock."""
         self._jobs = self._load()
+
+    def new_job_id(self, display_name: str) -> str:
+        """Claim a file id that is free in queue/jobs/ and transcriptions/ and create the
+        job's folder. A folder without an entry in queue.json is a leftover."""
+        now = datetime.now().strftime(TIMESTAMP_FORMAT)
+        return claim_file_id(
+            secure_filename(display_name), now, self.jobs_root, self.transcript_root
+        )
+
+    def job_dir(self, job_id: str) -> Path:
+        """Everything of one job until it is done: input/ (browser uploads), checkpoints, log."""
+        return self.jobs_root / job_id
 
     def add(self, specs: list[JobSpec]) -> None:
         known = {spec.id for spec, _ in self._jobs}
@@ -152,32 +164,8 @@ class JobStore:
             if spec.id in known:
                 raise ValueError(f"Job {spec.id} is already in the queue")
             known.add(spec.id)
-        added, claimed, moved = [], [], []
-        now = datetime.now().strftime(TIMESTAMP_FORMAT)
-        try:
-            for spec in specs:
-                file_id = claim_file_id(
-                    secure_filename(spec.display_name), now, self.transcript_root
-                )
-                final = self.transcript_root / file_id
-                claimed.append(final)
-                pending = final / ".pending"
-                pending.mkdir()
-                if spec.source.parent.parent == self.uploads_root:
-                    source = pending / "input" / spec.source.name
-                    source.parent.mkdir()
-                    shutil.move(spec.source, source)
-                    moved.append((source, spec.source))
-                    spec = replace(spec, source=source)
-                added.append((spec, JobState(file_id=file_id)))
-            jobs = self._jobs + added
-            self._save(jobs)
-        except BaseException:
-            for source, original in moved:
-                shutil.move(source, original)
-            for final in claimed:
-                shutil.rmtree(final, ignore_errors=True)
-            raise
+        jobs = self._jobs + [(spec, JobState()) for spec in specs]
+        self._save(jobs)
         self._jobs = jobs
 
     def get(self, job_id: str) -> tuple[JobSpec, JobState]:
@@ -207,17 +195,18 @@ class JobStore:
         self._jobs = jobs
 
     def remove(self, *job_ids: str) -> None:
-        """Remove the entries and delete their work folders and staged uploads.
-        Original source files are never touched."""
-        removed = [self._jobs[self._index(job_id)] for job_id in job_ids]
+        """Remove the entries and delete their job folders. Source files outside the
+        job folder and finished transcriptions are never touched."""
+        for job_id in job_ids:
+            self._index(job_id)  # KeyError for an unknown job
         jobs = [job for job in self._jobs if job[0].id not in job_ids]
         self._save(jobs)
         self._jobs = jobs
-        for spec, state in removed:
-            self._delete_files(spec.id, state)
+        for job_id in job_ids:
+            shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
     def clear_finished(self, job_ids: Collection[str]) -> None:
-        """Remove the entries of `job_ids` that are still finished, with their files."""
+        """Remove the entries of `job_ids` that are still finished, with their job folders."""
         self.remove(
             *(
                 spec.id
@@ -225,19 +214,6 @@ class JobStore:
                 if spec.id in job_ids and state.status in FINAL_STATUSES
             )
         )
-
-    def _delete_files(self, job_id: str, state: JobState) -> None:
-        if state.file_id:
-            final = self.transcript_root / state.file_id
-            if state.status == JobStatus.DONE:
-                shutil.rmtree(final / ".pending", ignore_errors=True)
-            else:
-                shutil.rmtree(final, ignore_errors=True)
-        shutil.rmtree(self.uploads_root / job_id, ignore_errors=True)
-
-    def work_dir(self, job_id: str) -> Path:
-        _, state = self.get(job_id)
-        return self.transcript_root / state.file_id / ".pending"
 
     def _index(self, job_id: str) -> int:
         for index, (spec, _) in enumerate(self._jobs):

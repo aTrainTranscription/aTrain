@@ -69,6 +69,15 @@ def test_claim_file_id_adds_suffix_in_the_same_minute(archive):
     assert (archive / first).is_dir() and (archive / second).is_dir()
 
 
+def test_claim_file_id_skips_ids_taken_in_other_folders(archive, tmp_path):
+    queued = tmp_path / "queue" / "jobs" / "2609301405-intervi"
+    queued.mkdir(parents=True)
+    file_id = outputs.claim_file_id(
+        Path("interview.mp3"), "2026-09-30 14-05-12", archive, queued.parent
+    )
+    assert file_id == "2609301405-intervi-2"
+
+
 def test_claim_file_id_has_no_trailing_dot_for_windows(archive):
     file_id = outputs.claim_file_id(Path("audio1.mp3"), "2026-09-30 14-05-12", archive)
     assert file_id == "2609301405-audio1"
