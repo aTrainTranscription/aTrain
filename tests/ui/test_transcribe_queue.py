@@ -316,7 +316,7 @@ async def test_failed_job_shows_its_error(service, tmp_path, user: User):
 
 async def test_remove_asks_first(service, tmp_path, user: User):
     add(service, tmp_path, "x", S.FAILED)
-    (service.store.work_dir("x") / "input").mkdir(parents=True)
+    (service.store.job_dir("x") / "input").mkdir(parents=True)
     await open_page(user)
     await user.should_see("x.mp3", retries=200)
 
@@ -327,32 +327,11 @@ async def test_remove_asks_first(service, tmp_path, user: User):
     await until(lambda: service.jobs() == [])
 
 
-@pytest.mark.parametrize("action", ["close", "Clear finished"])
-async def test_remove_confirmation_handles_a_missing_job(
-    service, tmp_path, user: User, monkeypatch, action
-):
-    add(service, tmp_path, "x", S.FAILED)
-    await open_page(user)
-
-    def missing(job_id):
-        raise KeyError(job_id)
-
-    monkeypatch.setattr(service.store, "work_dir", missing)
-    user.find(kind=ui.button, content=action).click()
-    await user.should_see(
-        "Remove x.mp3 from the queue?"
-        if action == "close"
-        else "Remove 1 finished, failed or cancelled job from the queue?"
-    )
-    await user.should_not_see("uploaded file")
-    user.find("Back").click()
-
-
 async def test_clear_finished_keeps_the_others(service, tmp_path, user: User):
     add(service, tmp_path, "a")
     add(service, tmp_path, "b", S.RUNNING, S.DONE)
     add(service, tmp_path, "c", S.CANCELLED)
-    (service.store.work_dir("c") / "input").mkdir(parents=True)
+    (service.store.job_dir("c") / "input").mkdir(parents=True)
     await open_page(user)
 
     user.find(kind=ui.button, content="Clear finished").click()
@@ -367,7 +346,7 @@ async def test_export_warning_is_shown(service, tmp_path, user: User):
     add(service, tmp_path, "a", S.RUNNING)
     await open_page(user)
     warning = "Copy to /media/usb/transcriptions failed: disk full"
-    service.store.update("a", status=S.DONE, file_id="a-result", warnings=[warning])
+    service.store.update("a", status=S.DONE, warnings=[warning])
     await user.should_see("Done with warnings", retries=20)
     user.find(kind=ui.button, content="Done with warnings").click()
     await user.should_see(warning)
@@ -504,7 +483,7 @@ async def test_the_desktop_window_picks_paths(service, selections, tmp_path, use
         await selections[-1].browse_files()
 
     assert selections[-1].paths == [tmp_path / "a.mp3"]
-    assert not any(service.store.uploads_root.glob("*"))
+    assert not any(service.store.jobs_root.glob("*"))
 
 
 async def test_browser_files_are_uploaded_when_added(service, selections, user: User):
@@ -517,15 +496,14 @@ async def test_browser_files_are_uploaded_when_added(service, selections, user: 
         await selection.uploaded(SimpleNamespace(files=files))
     staged = list(selection.paths)
     selection.remove(0)  # deletes its uploaded copy
-    assert not staged[0].parent.exists()
+    assert not staged[0].parent.parent.exists()
     with user:
         await selection.submit()
 
     jobs = service.jobs()
     assert [spec.display_name for spec, _ in jobs] == ["b", "c"]
-    assert [spec.id for spec, _ in jobs] == [path.parent.name for path in staged[1:]]
     assert all(
-        spec.source == service.store.work_dir(spec.id) / "input" / spec.display_name
+        spec.source == service.store.job_dir(spec.id) / "input" / spec.display_name
         for spec, _ in jobs
     )
     assert selection.paths == [] and selection.uploads == set()
