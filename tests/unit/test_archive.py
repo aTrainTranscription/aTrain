@@ -159,3 +159,45 @@ def test_load_faqs_returns_list_of_qa_entries():
     faqs = archive.load_faqs()
     assert isinstance(faqs, list)
     assert all("question" in entry and "answer" in entry for entry in faqs)
+
+
+# --- broken metadata files (issue #389) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("- just\n- a list\n", id="not-a-mapping"),
+        pytest.param("model: [tiny\n", id="invalid-yaml"),
+    ],
+)
+def test_read_metadata_file_broken_falls_back_to_dir_name(tmp_path, content):
+    meta_path = tmp_path / "metadata.txt"
+    meta_path.write_text(content)
+    meta = archive.read_metadata_file(str(meta_path), _LONG)
+    assert meta == archive.read_metadata_from_dir_name(_LONG)
+
+
+def test_read_metadata_file_fills_missing_keys_from_dir_name(tmp_path):
+    meta_path = tmp_path / "metadata.txt"
+    meta_path.write_text("model: tiny\n")
+    meta = archive.read_metadata_file(str(meta_path), _LONG)
+    assert meta["model"] == "tiny"
+    assert meta["timestamp"] == _LONG[:20]
+    assert meta["filename"] == _LONG[20:]
+
+
+def test_read_archive_lists_other_transcriptions_next_to_empty_metadata(archive_root):
+    good = archive_root / "bbb"
+    good.mkdir(parents=True)
+    (good / archive.METADATA_FILENAME).write_text("timestamp: t\nfilename: f.mp3\n")
+    broken = archive_root / "aaa"
+    broken.mkdir(parents=True)
+    (broken / archive.METADATA_FILENAME).write_text("")
+
+    result = archive.read_archive()
+
+    assert [m["file_id"] for m in result] == ["bbb", "aaa"]
+    assert result[0]["filename"] == "f.mp3"
+    assert result[1]["filename"] == "-"
