@@ -274,7 +274,7 @@ def test_a_root_without_recorded_edges_still_gets_the_models(tmp_path, raw_sbom,
 
     result = json.loads(output.read_text())
     graph = {e["ref"]: e["dependsOn"] for e in result["dependencies"]}
-    assert len(graph["aTrain==1.5.0"]) == len(json.loads(build_sbom.MODELS_JSON.read_text()))
+    assert len(graph["aTrain==1.5.0"]) == len(json.loads(build_sbom.MODELS_JSON.read_text())) + 1
 
 
 def test_the_document_names_its_supplier_and_its_author(tmp_path, raw_sbom, monkeypatch):

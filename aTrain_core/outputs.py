@@ -203,9 +203,7 @@ def write_final_outputs(
         return []
     target = Path(export_dir) / file_id
     try:
-        shutil.copytree(
-            directory, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".pending")
-        )
+        shutil.copytree(directory, target, dirs_exist_ok=True)
     except OSError as e:
         warning = f"Copy to {target} failed: {e}"
         log(warning)

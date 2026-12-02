@@ -42,7 +42,8 @@ class PhaseJob:
 
     spec: JobSpec
     timestamp: str  # JobState.started_at, used as the metadata timestamp
-    work_dir: Path
+    work_dir: Path  # queue/jobs/<id>/: checkpoints, log, outputs until complete
+    output_dir: Path  # transcriptions/<id>/, created complete by one rename
 
 
 # child -> parent
@@ -229,16 +230,20 @@ def run_phase2(job: PhaseJob, channel: Channel, load_diarizer: Callable) -> None
 
 
 def _write_outputs(channel: Channel, job: PhaseJob, transcript: dict, duration: int, backend: str):
-    file_id = job.work_dir.parent.name
-    warnings = write_final_outputs(
-        job.spec.to_settings(file_id=file_id, timestamp=job.timestamp, progress={}),
-        transcript,
-        audio_duration=duration,
-        backend=backend,
-        work_log=job.work_dir / WORK_LOG,
-        export_dir=job.spec.export_dir,
-        directory=job.work_dir.parent,
-    )
+    warnings = []
+    if not job.output_dir.exists():  # else an earlier run ended after the rename
+        staging = job.work_dir / "output"
+        warnings = write_final_outputs(
+            job.spec.to_settings(timestamp=job.timestamp, progress={}),
+            transcript,
+            audio_duration=duration,
+            backend=backend,
+            work_log=job.work_dir / WORK_LOG,
+            export_dir=job.spec.export_dir,
+            directory=staging,
+        )
+        job.output_dir.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staging, job.output_dir)
     channel.send(JobDone(job.spec.id, duration, warnings))
 
 
