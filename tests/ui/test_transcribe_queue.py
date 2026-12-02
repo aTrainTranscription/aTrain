@@ -2,6 +2,7 @@
 QueueService on a temporary store (it never starts a child)."""
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import aTrain_core.transcribe  # noqa: F401  pre-import so the splash import is instant
@@ -351,6 +352,44 @@ async def test_export_warning_is_shown(service, tmp_path, user: User):
 
 
 # --- adding files (the code behind the page) ------------------------------------------
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    """A Linux window that uses the desktop portal."""
+    monkeypatch.setattr(
+        app.native, "main_window", SimpleNamespace(signal_server_shutdown=lambda: None)
+    )
+    monkeypatch.setattr(file_component, "LINUX", True)
+
+
+async def test_an_open_portal_dialog_does_not_block_the_ui(
+    service, desktop, selections, tmp_path, user: User, monkeypatch
+):
+    """#380: the portal call ran on the event loop, so the window lost its connection
+    while the dialog was open."""
+    opened, close, calls = threading.Event(), threading.Event(), []
+
+    def pick_native(folder):
+        calls.append(folder)
+        opened.set()
+        close.wait(timeout=3)  # the timeout ends the test if this blocks the UI
+        return [str(tmp_path / "a.mp3")]
+
+    monkeypatch.setattr(file_selection, "pick_native", pick_native)
+    await open_page(user)
+    selection = selections[-1]
+
+    with user:
+        picking = asyncio.create_task(selection.browse_files())
+        try:
+            await until(opened.is_set)
+            await selection.browse_files()  # a second click opens no second dialog
+            assert not picking.done() and calls == [False]
+        finally:
+            close.set()
+            await picking
+    assert selection.paths == [tmp_path / "a.mp3"]
 
 
 async def test_selection_stays_when_the_jobs_cant_be_added(

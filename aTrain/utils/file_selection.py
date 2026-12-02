@@ -24,6 +24,7 @@ class FileSelection:
         self.ignored = 0  # files in the folder that aren't media files
         self.export = False  # also save a copy in <folder>/transcriptions
         self.uploading = False
+        self.picking = False  # a file dialog is open; a second one would stack on it
         self.on_change: Callable[[], None] = lambda: None
 
     @property
@@ -76,16 +77,24 @@ class FileSelection:
         if not self.native:
             self.uploader.run_method("pickFiles")
             return
-        self.add_paths([Path(p) for p in await self._pick(folder=False)])
+        picked = await self._pick(folder=False)
+        if picked:
+            self.add_paths([Path(path) for path in picked])
 
     async def browse_folder(self) -> None:
         picked = await self._pick(folder=True)
         self.add_folder(picked[0] if picked else None)
 
     async def _pick(self, folder: bool) -> list[str]:
-        if self.portal:  # the portal call blocks; in a thread so the UI stays connected
-            return await run.io_bound(pick_native, folder)
-        return await pick_in_window(folder)
+        if self.picking:
+            return []
+        self.picking = True
+        try:
+            if self.portal:  # the portal call blocks; in a thread so the UI stays connected
+                return await run.io_bound(pick_native, folder)
+            return await pick_in_window(folder)
+        finally:
+            self.picking = False
 
     def upload_started(self) -> None:
         self.uploading = True
