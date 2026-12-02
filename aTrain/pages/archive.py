@@ -36,8 +36,8 @@ def page():
                     with ui.grid(columns="minmax(0, 60px) 1fr 1fr 1fr") as grid:
                         grid.classes("w-full items-center")
                         ui.label(str(i + 1)).classes("text-medium")
-                        ui.label(transcription["timestamp"]).classes("font-light")
-                        ui.label(transcription["filename"]).classes("font-light")
+                        ui.label(str(transcription.get("timestamp") or "-")).classes("font-light")
+                        ui.label(str(transcription.get("filename") or "-")).classes("font-light")
                         with ui.row():
                             btn_open = ui.button(
                                 "download" if app.native.main_window is None else "open",

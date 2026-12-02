@@ -97,6 +97,65 @@ async def test_archive_lists_seeded_transcriptions(user: User, archive_root):
     await user.should_see("recordingB")
 
 
+async def test_archive_renders_when_metadata_files_are_empty_corrupt_or_incomplete(
+    user: User, archive_root
+):
+    valid_dir = archive_root / "2024-01-04-10-00-00-valid"
+    valid_dir.mkdir()
+    (valid_dir / archive_utils.METADATA_FILENAME).write_text(
+        "filename: good_interview.mp3\ntimestamp: 2024-01-04 10-00-00\n",
+        encoding="utf-8",
+    )
+
+    empty_dir = archive_root / "2024-01-03-10-00-00-emptyMeta"
+    empty_dir.mkdir()
+    (empty_dir / archive_utils.METADATA_FILENAME).write_text("", encoding="utf-8")
+
+    partial_dir = archive_root / "2024-01-02-10-00-00-partialMeta"
+    partial_dir.mkdir()
+    (partial_dir / archive_utils.METADATA_FILENAME).write_text(
+        "model: tiny\n",
+        encoding="utf-8",
+    )
+
+    corrupt_dir = archive_root / "2024-01-01-10-00-00-corruptMeta"
+    corrupt_dir.mkdir()
+    (corrupt_dir / archive_utils.METADATA_FILENAME).write_text(
+        "filename: [unterminated\n",
+        encoding="utf-8",
+    )
+
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    await user.should_see("good_interview.mp3")
+    await user.should_see("emptyMeta")
+    await user.should_see("partialMeta")
+    await user.should_see("corruptMeta")
+
+
+async def test_archive_row_with_empty_metadata_can_be_deleted(user: User, archive_root):
+    broken_dir = archive_root / "2024-01-01-10-00-00-brokenEntry"
+    broken_dir.mkdir()
+    (broken_dir / archive_utils.METADATA_FILENAME).write_text("", encoding="utf-8")
+
+    await user.open("/archive")
+    await user.should_see("brokenEntry", retries=100)
+    user.find("delete").click()
+    assert list(archive_root.iterdir()) == []
+
+
+@pytest.fixture
+def sparse_archive_entries(monkeypatch):
+    """Return a minimal archive entry lacking timestamp and filename keys."""
+    monkeypatch.setattr(archive_utils, "read_archive", lambda: [{"file_id": "rec1"}])
+
+
+async def test_archive_page_tolerates_missing_display_keys(sparse_archive_entries, user: User):
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    await user.should_see("-")
+
+
 # --- per-row delete (no dialog) -------------------------------------------
 
 
