@@ -50,8 +50,7 @@ class FakeHandle:
                 source=job.spec.source,
             )
         else:
-            file_id = job.work_dir.parent.name
-            (outputs.TRANSCRIPT_DIR / file_id).mkdir(parents=True, exist_ok=True)
+            job.output_dir.mkdir(parents=True, exist_ok=True)
             yield JobDone(job_id, 5, [])
         # events sent before a kill still arrive
         yield PhaseDied(-9) if self.killed.is_set() else PhaseFinished()
@@ -133,7 +132,7 @@ async def started(env):
 
 async def test_job_without_speaker_detection_is_done_in_phase_1(started):
     tmp_path, store, service, launcher = started
-    staged = store.uploads_root / "a" / "a.mp3"
+    staged = store.job_dir("a") / "input" / "a.mp3"
     staged.parent.mkdir(parents=True)
     staged.write_bytes(b"audio")
     job = spec(tmp_path, "a")
@@ -141,9 +140,9 @@ async def test_job_without_speaker_detection_is_done_in_phase_1(started):
     await settle(service)
 
     state = store.get("a")[1]
-    assert state.status == JobStatus.DONE and state.file_id == store.work_dir("a").parent.name
+    assert state.status == JobStatus.DONE and (store.transcript_root / "a").is_dir()
     assert [phase for phase, _ in launcher.launches] == [1]
-    assert not store.work_dir("a").exists() and not store.get("a")[0].source.exists()
+    assert not store.job_dir("a").exists()  # with the upload in it
 
 
 async def test_speaker_detection_runs_right_after_the_transcription(started):
@@ -230,8 +229,9 @@ async def test_clear_stops_running_job_before_removing_all_queue_files(started):
     launcher.outcomes["a"] = "hang"
     service.enqueue([spec(tmp_path, "a", speaker_detection=True), spec(tmp_path, "b")])
     await until(lambda: status(store, "a") == JobStatus.RUNNING)
-    pending = [store.work_dir(job_id) for job_id in "ab"]
-    for directory in pending:
+    folders = [store.job_dir(job_id) for job_id in "ab"]
+    for directory in folders:
+        directory.mkdir(parents=True, exist_ok=True)
         (directory / "raw_transcript.json").write_text("checkpoint")
 
     await service.clear()
@@ -240,7 +240,7 @@ async def test_clear_stops_running_job_before_removing_all_queue_files(started):
     assert launcher.dispatched() == ["a"]  # no diarization or next job after the cancel
     assert service._handle is None and service._in_flight is None
     assert service.jobs() == JobStore(store.root, store.transcript_root).jobs() == []
-    assert all(not directory.parent.exists() for directory in pending)
+    assert all(not directory.exists() for directory in folders)
     assert all((tmp_path / f"{job_id}.mp3").exists() for job_id in "ab")
     service.enqueue([spec(tmp_path, "c")])
     await settle(service)
@@ -252,11 +252,12 @@ async def test_clear_waits_for_final_child_events_and_blocks_new_jobs(started):
     launcher.gates["a"] = asyncio.Event()
     service.enqueue([spec(tmp_path, "a", speaker_detection=True)])
     await until(lambda: launcher.dispatched() == ["a"])
+    store.job_dir("a").mkdir(parents=True)
     clearing = asyncio.create_task(service.clear())
     await until(lambda: launcher.handles[0].killed.is_set())
 
     assert not clearing.done()
-    assert store.work_dir("a").exists()
+    assert store.job_dir("a").exists()
     with pytest.raises(ValueError, match="being cleared"):
         service.enqueue([spec(tmp_path, "b")])
     service.resume()  # another page must not start the second phase during deletion
@@ -265,7 +266,7 @@ async def test_clear_waits_for_final_child_events_and_blocks_new_jobs(started):
 
     assert service.jobs() == []
     assert [phase for phase, _ in launcher.launches] == [1]
-    assert list(store.transcript_root.iterdir()) == []
+    assert not store.transcript_root.exists() and not store.job_dir("a").exists()
 
 
 async def test_cancel_while_the_transcription_ends(started):
@@ -392,49 +393,25 @@ async def test_recovery_after_a_restart(env):
     for job_id in "abc":
         store.update(job_id, status=JobStatus.RUNNING)
     store.update("done", status=JobStatus.DONE)
-    done_pending = store.work_dir("done")
-    output = done_pending.parent / "transcription.txt"
-    output.write_text("Finished transcript")
     b_spec = store.get("b")[0]
     outputs.write_checkpoint(
-        store.work_dir("b") / RAW_CHECKPOINT,
+        store.job_dir("b") / RAW_CHECKPOINT,
         transcript={"segments": []},
         audio_duration=5,
         source=b_spec.source,
     )
-    for job_id in ("a", "abandoned"):
-        (store.uploads_root / job_id).mkdir(parents=True)
-    abandoned = store.transcript_root / "abandoned" / ".pending"
+    store.job_dir("a").mkdir(parents=True)
+    store.job_dir("done").mkdir(parents=True)  # the app ended before deleting it
+    abandoned = store.job_dir("abandoned")  # e.g. a page closed before adding its files
     abandoned.mkdir(parents=True)
     service.pause()
 
     await service.start()
     try:
         assert [status(store, job_id) for job_id in "abc"] == [JobStatus.QUEUED] * 3
-        assert (store.work_dir("b") / RAW_CHECKPOINT).is_file()  # phase 1 reuses it
-        # uploads of a page that was closed before they became jobs are deleted
-        assert [folder.name for folder in store.uploads_root.iterdir()] == ["a"]
-        assert not done_pending.exists()
-        assert output.read_text() == "Finished transcript"
-        assert not abandoned.parent.exists()
-        assert store.work_dir("a").exists()
-    finally:
-        await service.stop()
-
-
-async def test_start_keeps_an_unknown_folder_that_holds_outputs(env):
-    _tmp_path, store, service, _launcher = env
-    finished = store.transcript_root / "finished"
-    (finished / ".pending").mkdir(parents=True)
-    (finished / "transcription.txt").write_text("Finished transcript")
-    empty = store.transcript_root / "empty"
-    (empty / ".pending").mkdir(parents=True)
-    service.pause()
-
-    await service.start()
-    try:
-        assert sorted(path.name for path in finished.iterdir()) == [".pending", "transcription.txt"]
-        assert not empty.exists()
+        assert (store.job_dir("b") / RAW_CHECKPOINT).is_file()  # phase 1 reuses it
+        assert store.job_dir("a").exists()
+        assert not abandoned.exists() and not store.job_dir("done").exists()
     finally:
         await service.stop()
 

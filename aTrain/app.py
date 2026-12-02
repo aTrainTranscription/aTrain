@@ -1,14 +1,17 @@
 import importlib
+import logging
 import os
 import sys
 from pathlib import Path
 from typing import Annotated, cast
 
+from aTrain_core.event_log import log_event, log_unhandled_exception, setup_event_log
 from aTrain_core.globals import ATRAIN_DIR, FLATPAK, REQUIRED_MODELS
 from aTrain_core.load_resources import get_model
 from typer import Option, Typer
 
 from aTrain.utils.hosts import bind_host, host_check_applies, restrict_to_loopback_hosts
+from aTrain.version import __version__
 
 cli = Typer(help="CLI for aTrain.")
 
@@ -23,7 +26,6 @@ def init():
 @cli.command()
 def start(
     native: Annotated[bool, Option(help="Run in a native window")] = True,
-    reload: Annotated[bool, Option(help="Reload on code change")] = False,
     show: Annotated[bool, Option(help="If no-native, open Browser tab.")] = True,
     host: Annotated[
         str | None,
@@ -43,6 +45,8 @@ def start(
     ] = False,
 ):
     """Start aTrain (requires GUI extras — install with `pip install 'aTrain[gui]'`)."""
+    # Set up the log before the imports below, so that a crash in them is logged.
+    setup_event_log()
     # Lazy imports: keep the GUI stack out of the import chain so headless
     # installs (no [gui] extras) can still run `aTrain init` and `aTrain --help`.
     try:
@@ -56,14 +60,20 @@ def start(
         )
         with patch.dict(os.environ, NICEGUI_STORAGE_PATH=str(nicegui_storage_path)):
             from nicegui import app, background_tasks, run, ui
+            from nicegui.error import error_content
+            from nicegui.native import find_open_port
 
             from aTrain.pages import about, advanced, archive, faq, models, transcribe  # noqa
         from wakepy import keep
     except ImportError as e:
+        log_unhandled_exception(e)
         sys.exit(
             f"Error: GUI extras missing — '{e.name}' is not installed.\n"
             "Install them with: pip install 'aTrain[gui]'"
         )
+    except Exception as error:
+        log_unhandled_exception(error)
+        raise
 
     print("Running aTrain")
 
@@ -74,7 +84,7 @@ def start(
 
     app.on_startup(lambda: background_tasks.create(start_queue(), name="start queue"))
 
-    def ui_run(native: bool, reload: bool, show: bool, host: str, port: int):
+    def ui_run(native: bool, show: bool, host: str, port: int):
         # A worker pool forked from the running server stops all page updates
         # on Linux; the first download then never finishes in the UI. Windows
         # and macOS spawn anyway; Flatpak sets its start method in globals.py.
@@ -82,7 +92,10 @@ def start(
             run.process_pool_start_method = "spawn"
         ui.run(
             native=native,
-            reload=reload,
+            # NiceGUI reloads by default, which fails when aTrain runs as a console
+            # script. To restart on code changes, run aTrain under watchfiles
+            # (see CONTRIBUTING.md).
+            reload=False,
             title="aTrain",
             favicon=cast(Path, files("aTrain") / "static" / "favicon.ico"),
             window_size=(1280, 720) if native else None,
@@ -97,8 +110,39 @@ def start(
     if host_check_applies(host, allow_any_host):
         restrict_to_loopback_hosts()
 
-    if FLATPAK:
-        ui_run(native, reload, show, host, port)
-    else:
-        with keep.running():
-            ui_run(native, reload, show, host, port)
+    app.on_shutdown(lambda: log_event("server_stopped"))
+    app.on_exception(log_unhandled_exception)
+    # Without a handler of its own, NiceGUI shows its 500 page for an error while
+    # building a page and does not call the hook above. Show the same page and log it.
+    app.on_page_exception(lambda error: error_content(500, error))
+
+    try:
+        # Without --port, ui.run would pick the port by this rule. It is picked here,
+        # so that the log names it.
+        port = port or (find_open_port() if native else 8080)
+        # The server binds the port after this event. If the start fails,
+        # server_failed follows.
+        log_event(
+            "server_starting",
+            version=__version__,
+            native=native,
+            host=host,
+            port=port,
+            allow_any_host=allow_any_host,
+        )
+        if FLATPAK:
+            ui_run(native, show, host, port)
+        else:
+            with keep.running():
+                ui_run(native, show, host, port)
+    except SystemExit as error:
+        # uvicorn and NiceGUI end a failed start, a taken port for example, with
+        # sys.exit(1). The reason goes only to stderr.
+        if error.code not in (None, 0):
+            log_event("server_failed", logging.ERROR, exit_code=error.code)
+        raise
+    except Exception as error:
+        # An exception here ends aTrain. The Windows build has no console, so the
+        # event log is the only place that records it.
+        log_unhandled_exception(error)
+        raise

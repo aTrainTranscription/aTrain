@@ -41,7 +41,10 @@ def jobs(tmp_path, monkeypatch):
         )
         result.append(
             runner.PhaseJob(
-                spec, timestamp, tmp_path / "atrain" / "transcriptions" / job_id / ".pending"
+                spec,
+                timestamp,
+                tmp_path / "atrain" / "queue" / "jobs" / job_id,
+                tmp_path / "atrain" / "transcriptions" / job_id,
             )
         )
     return result
@@ -118,7 +121,7 @@ from tests.unit.test_jobs import make_spec
 
 source, work_dir = Path(sys.argv[2]), Path(sys.argv[3])
 spec = make_spec(id="slow", source=source, display_name=source.name, speaker_detection=False)
-job = runner.PhaseJob(spec, "2026-09-30 14-05-12", work_dir)
+job = runner.PhaseJob(spec, "2026-09-30 14-05-12", work_dir, work_dir.parent / "out")
 handle = runner.launch_phase1(job, sys.argv[1])
 while not isinstance(handle.conn.recv(), runner.JobProgress):
     pass
