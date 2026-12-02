@@ -59,6 +59,17 @@ SPEC_VERSION = "1.6"
 SUPPLIER = {"name": "aTrain project", "url": ["https://github.com/aTrainTranscription/aTrain"]}
 
 
+# Packaged in aTrain_core/data until faster-whisper ships it (#383).
+VAD_COMPONENT = {
+    "type": "machine-learning-model",
+    "bom-ref": "model:silero-vad@6.2",
+    "name": "silero-vad",
+    "version": "6.2",
+    "purl": "pkg:github/snakers4/silero-vad@v6.2",
+    "licenses": [{"license": {"id": "MIT", "acknowledgement": "declared"}}],
+}
+
+
 def promote_root(sbom: dict, version: str, platform: str) -> str:
     """Move the aTrain component into `metadata.component` and return its ref.
 
@@ -212,7 +223,7 @@ def main() -> int:
     if unlicensed := sorted(name for name, model in models.items() if not model.get("license")):
         sys.exit(f"error: models.json carries no license for: {', '.join(unlicensed)}")
 
-    components = model_components(models, bundled)
+    components = [*model_components(models, bundled), VAD_COMPONENT]
     sbom["components"].extend(components)
 
     # Hang the models off the root as well, so they are reachable in the
@@ -236,7 +247,7 @@ def main() -> int:
     args.output.write_text(document)
     print(
         f"{args.output}: {len(sbom['components'])} components "
-        f"({len(components)} models, {len(bundled)} of them bundled)"
+        f"({len(components)} models, {len(bundled) + 1} of them bundled)"
     )
     return 0
 
