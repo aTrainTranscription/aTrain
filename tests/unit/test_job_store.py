@@ -46,6 +46,18 @@ def test_removing_a_finished_job_keeps_its_transcription(tmp_path):
     assert output.read_text() == "Finished transcript"
 
 
+def test_running_jobs_are_not_removed(tmp_path):
+    store = JobStore(tmp_path / "queue", tmp_path / "transcriptions")
+    job_id = store.new_job_id("interview.mp3")
+    store.add([make_spec(id=job_id)])
+    store.update(job_id, status=JobStatus.RUNNING)
+
+    with pytest.raises(ValueError, match="Cancel running jobs"):
+        store.remove(job_id)
+
+    assert ids(store) == [job_id] and store.job_dir(job_id).is_dir()
+
+
 def test_move(tmp_path):
     store = JobStore(tmp_path, tmp_path / "transcriptions")
     store.add([make_spec(id=job_id) for job_id in "abc"])

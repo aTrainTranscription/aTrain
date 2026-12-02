@@ -197,8 +197,10 @@ class JobStore:
     def remove(self, *job_ids: str) -> None:
         """Remove the entries and delete their job folders. Source files outside the
         job folder and finished transcriptions are never touched."""
-        for job_id in job_ids:
-            self._index(job_id)  # KeyError for an unknown job
+        removed = [self._jobs[self._index(job_id)] for job_id in job_ids]
+        running = [spec.id for spec, state in removed if state.status == JobStatus.RUNNING]
+        if running:
+            raise ValueError(f"Cancel running jobs before removing them: {running}")
         jobs = [job for job in self._jobs if job[0].id not in job_ids]
         self._save(jobs)
         self._jobs = jobs
