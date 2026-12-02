@@ -1,5 +1,6 @@
 """Tests for aTrain_core.engine with fake models (no model download, no GPU)."""
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +40,17 @@ def test_load_transcriber_picks_backend_from_models_json(monkeypatch, model, bac
 def test_load_transcriber_rejects_unknown_backend():
     with pytest.raises(ValueError, match="Unsupported transcription backend"):
         engine.load_transcriber(key("speaker-detection"), Path("/models/x"))
+
+
+def test_faster_whisper_turns_off_onnxruntime_telemetry(monkeypatch):
+    calls = []
+    monkeypatch.setattr("onnxruntime.disable_telemetry_events", lambda: calls.append(True))
+    monkeypatch.setattr("faster_whisper.WhisperModel", lambda **kwargs: None)
+
+    engine.FasterWhisperTranscriber(key("tiny"), Path("/models/x"))
+
+    assert calls
+    assert "ORT_DISABLE_TELEMETRY" in os.environ
 
 
 def test_validate_job_settings_rejects_crisper_auto_detect():
