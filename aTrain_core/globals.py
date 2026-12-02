@@ -14,6 +14,8 @@ FLATPAK = bool(os.environ.get("FLATPAK_ID"))
 # (Flatpak, MSIX, native pip on Linux/macOS/Windows, Docker); `setdefault`
 # respects an explicitly-set env var if an operator wants metrics on.
 os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "false")
+# Newer ONNX Runtime versions (used by faster-whisper's VAD) can send telemetry.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 LINUX = platform.system().lower() == "linux"
 MACOS = platform.system().lower() == "darwin"
 # pyannote requires an explicit opt-in/out for telemetry metrics
