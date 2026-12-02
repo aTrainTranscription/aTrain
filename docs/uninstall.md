@@ -17,17 +17,20 @@ recreate them.
 | Location                                            | Contents                                                | Removed by uninstall | Personal data |
 | --------------------------------------------------- | ------------------------------------------------------- | -------------------- | ------------- |
 | `C:\Program Files\WindowsApps\<PackageFullName>\`   | the application, read-only                              | yes                  | no            |
-| `%LOCALAPPDATA%\Packages\<PackageFamilyName>\`      | package-private data Windows keeps for every packaged app, including its temp folder | yes (signed-out users: at their next sign-in) | no |
+| `%LOCALAPPDATA%\Packages\<PackageFamilyName>\`      | package-private data Windows keeps for every packaged app, including its temp folder and the event log | yes (signed-out users: at their next sign-in) | **yes** |
 | Start menu entry "aTrain"                           |                                                         | yes                  |               |
 | `%USERPROFILE%\Documents\aTrain\models\`            | downloaded models, several GB                           | no                   | no            |
 | `%USERPROFILE%\Documents\aTrain\transcriptions\`    | one folder per transcription: text, `metadata.txt`, `log.txt` | no             | **yes**       |
-| `%USERPROFILE%\Documents\aTrain\queue\`             | saved jobs, source paths and processing options          | no                   | **yes**       |
+| `%USERPROFILE%\Documents\aTrain\queue\`             | jobs: source paths, options, uploads, checkpoints        | no                   | **yes**       |
 | `%USERPROFILE%\Documents\aTrain\settings\`          | the options last used in the app                        | no                   | no            |
 
 `Documents\aTrain` moves to the path in the `ATRAIN_USER_DIR` environment
-variable when that is set. aTrain writes nothing under `%LOCALAPPDATA%\aTrain`
-and keeps no global Hugging Face cache: model downloads go straight into the
-model folder, including the download bookkeeping in its `.cache` subfolder.
+variable when that is set. The package folder under `%LOCALAPPDATA%\Packages`
+also holds the event log, `LocalCache\Local\aTrain\Logs\`. The MSIX writes nothing
+to the plain `%LOCALAPPDATA%\aTrain` unless a run from source left an event log
+there, see [Operations](operations.md). aTrain keeps no global Hugging Face cache:
+model downloads go straight into the model folder, including the download
+bookkeeping in its `.cache` subfolder.
 
 Two package identities exist: the Microsoft Store
 build is `26987BusinessAnalyticsand.aTrain`, the packages published on GitHub
@@ -95,9 +98,10 @@ lives there.
 | Application menu entry                                        |                                   | yes                  |               |
 | `~/.var/app/io.github.juergenfleiss.aTrain/data/models/`      | downloaded models, several GB     | with `--delete-data` | no            |
 | `~/.var/app/io.github.juergenfleiss.aTrain/config/aTrain/`    | the options last used in the app  | with `--delete-data` | no            |
+| `~/.var/app/io.github.juergenfleiss.aTrain/.local/state/aTrain/log/` | the event log | with `--delete-data` | **yes** |
 | `~/.var/app/io.github.juergenfleiss.aTrain/cache/`            | library caches and temp files; harmless | with `--delete-data` | no      |
 | `~/Documents/aTrain/transcriptions/`                          | one folder per transcription: text, `metadata.txt`, `log.txt` | no | **yes** |
-| `~/Documents/aTrain/queue/`                                   | saved jobs, source paths and processing options | no | **yes** |
+| `~/Documents/aTrain/queue/`                                   | jobs: source paths, options, uploads, checkpoints | no | **yes** |
 
 The sandbox has access to `~/Documents` only, which is why the transcripts sit
 outside `~/.var/app`. Starting the app with `--transcription-dir <path>` moves
@@ -110,7 +114,8 @@ flatpak uninstall --delete-data io.github.juergenfleiss.aTrain
 flatpak uninstall --unused        # runtimes no other app needs any more
 ```
 
-Leave out `--delete-data` to keep models and settings for a later reinstall.
+Leave out `--delete-data` to keep models, settings and the event log for a later
+reinstall.
 
 **Remove the transcripts.** This deletes all of them:
 
@@ -122,20 +127,23 @@ rm -rf ~/Documents/aTrain
 
 - **Transcriptions** are personal data: the text of the recording, speaker
   labels, `metadata.txt` with the original file name and the options used, and
-  `log.txt`. Original recordings remain where you selected them.
-- **Pending files** are personal data in
-  `transcriptions/<output-folder>/.pending/`: browser uploads,
-  transcript checkpoints and logs, with unsubmitted uploads in the hidden
-  `transcriptions/.uploads/` folder. Successful jobs remove their `.pending`
-  folder; failed or cancelled jobs keep it for retry.
-- **Queue data** in `queue/queue.json` includes source paths, processing
-  options and job status. It remains after uninstalling.
+  `log.txt`. Delete the `transcriptions` and `queue` folders when a machine
+  is decommissioned or a user leaves.
+- **Queue files** are personal data in `queue/`: `queue.json` with source
+  paths, processing options and job status, and one folder per job in
+  `queue/jobs/` with the uploaded recording (files added in the browser),
+  transcript checkpoints and a log. A job's folder is deleted when the job
+  finishes or is removed from the queue; failed and cancelled jobs keep it for
+  a retry. Files selected from disk are read where they are, not copied.
+- **The event log** can hold file names in error messages and stays after
+  **Delete All**. See [Operations](operations.md) for its location and
+  delete it when a machine is decommissioned or a user leaves.
 - **Models** are large but contain no personal data. They can also be removed
   one by one on the Models page of the app.
 - **Settings** hold the options last used in the app.
 
 The Archive tab's **Delete All** stops unfinished jobs, clears the queue and
-deletes all transcripts and pending files for the current profile. Models,
+deletes all transcripts and queue files for the current profile. Models,
 settings and original recordings stay.
 
 Secure erasure and encryption at rest are matters of the operating system, not

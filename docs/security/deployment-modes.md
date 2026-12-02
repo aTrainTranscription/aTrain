@@ -37,12 +37,14 @@ settings and models in its app folder under `~/.var/app`. The file
 permissions of the user's profile protect all of it.
 [Uninstalling aTrain](../uninstall.md) lists every location.
 
-**Recordings.** aTrain does not keep recordings. On Windows the selected file
-is uploaded from the window to the local server. During the transcription a
-copy can sit in the system's temporary folder and another one sits in a
-temporary folder of aTrain's own. Both are deleted when the transcription
-ends, but stay behind if the process is killed. On Linux, macOS and in the
-Flatpak aTrain reads the file where it is.
+**Recordings.** On Linux, macOS and in the Flatpak aTrain reads the selected
+file where it is. On Windows and in the browser the file is uploaded to the
+local server: while it arrives a copy can sit in the system's temporary
+folder, and aTrain keeps it in the job's folder, `Documents\aTrain\queue\jobs\<id>\input\`.
+That folder is deleted when the job finishes or is removed from the queue;
+failed and cancelled jobs keep it for a retry. If the process is killed, a
+running job continues at the next start, and the folder of an upload that
+never became a job is deleted then.
 
 **Network traffic.** aTrain only goes online to download a model from
 huggingface.co, with a reachability check before the download; see the
@@ -89,8 +91,8 @@ the service account and model downloads, is not documented yet;
 
 aTrain stores transcripts as plain files: text, SRT and JSON, with metadata
 and a log. It also stores a ZIP of a transcript when you use **Download**, the
-last used settings and the models. While a Windows or browser transcription
-runs, the temporary copies of the recording described above exist as well.
+last used settings, the models and the [event log](../operations.md). While a Windows or browser transcription
+runs, the copies of the recording described above exist as well.
 Deleting transcripts in the archive, one by one or with **Delete All**,
 removes the files without overwriting them, so the data stays on the disk
 until the space is reused.

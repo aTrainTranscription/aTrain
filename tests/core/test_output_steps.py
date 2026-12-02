@@ -69,6 +69,15 @@ def test_claim_file_id_adds_suffix_in_the_same_minute(archive):
     assert (archive / first).is_dir() and (archive / second).is_dir()
 
 
+def test_claim_file_id_skips_ids_taken_in_other_folders(archive, tmp_path):
+    queued = tmp_path / "queue" / "jobs" / "2609301405-intervi"
+    queued.mkdir(parents=True)
+    file_id = outputs.claim_file_id(
+        Path("interview.mp3"), "2026-09-30 14-05-12", archive, queued.parent
+    )
+    assert file_id == "2609301405-intervi-2"
+
+
 def test_claim_file_id_has_no_trailing_dot_for_windows(archive):
     file_id = outputs.claim_file_id(Path("audio1.mp3"), "2026-09-30 14-05-12", archive)
     assert file_id == "2609301405-audio1"
@@ -120,8 +129,6 @@ def test_write_final_outputs_keeps_existing_metadata(archive):
 
 def test_write_final_outputs_export_copy(archive, tmp_path):
     file_id = outputs.claim_file_id(Path("interview.mp3"), "2026-09-30 14-05-12", archive)
-    (archive / file_id / ".pending").mkdir()
-    (archive / file_id / ".pending" / "work.log").write_text("temporary")
     export_dir = tmp_path / "Interviews" / "transcriptions"
     outputs.write_final_outputs(
         make_settings(file_id, False),
@@ -131,7 +138,6 @@ def test_write_final_outputs_export_copy(archive, tmp_path):
         export_dir=export_dir,
     )
     assert {p.name for p in (export_dir / file_id).iterdir()} >= OUTPUT_FILES
-    assert not (export_dir / file_id / ".pending").exists()
 
 
 def test_write_final_outputs_failed_copy_is_a_warning(archive, tmp_path):

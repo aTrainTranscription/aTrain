@@ -70,7 +70,7 @@ def make_job(tmp_path, job_id, **overrides) -> runner.PhaseJob:
     )
     store = JobStore(tmp_path / "queue", tmp_path / "transcriptions")
     store.add([spec])
-    return runner.PhaseJob(spec, TIMESTAMP, store.work_dir(job_id))
+    return runner.PhaseJob(spec, TIMESTAMP, store.job_dir(job_id), store.transcript_root / job_id)
 
 
 def test_phase1_writes_outputs_for_jobs_without_speaker_detection(env):
@@ -84,7 +84,7 @@ def test_phase1_writes_outputs_for_jobs_without_speaker_detection(env):
     assert loads == [job.spec.model_key]
     kinds = [type(e) for e in channel.events if not isinstance(e, runner.JobProgress)]
     assert kinds == [runner.JobDone]
-    directory = job.work_dir.parent
+    directory = job.output_dir
     assert (
         (directory / "transcription.txt")
         .read_text(encoding="utf-8")
@@ -121,7 +121,7 @@ def test_speaker_detection_goes_through_both_phases(env):
     runner.run_phase2(job, phase2, lambda device: "pipeline")
 
     assert len(diarized) == 1 and (job.work_dir / runner.DIARIZED_CHECKPOINT).is_file()
-    text = (job.work_dir.parent / "transcription.txt").read_text(encoding="utf-8")
+    text = (job.output_dir / "transcription.txt").read_text(encoding="utf-8")
     assert "SPEAKER_00" in text
 
 
@@ -161,13 +161,13 @@ def test_output_failure_keeps_checkpoints_and_only_publishes_on_retry(env, monke
     assert [(f.step, f.error) for f in failed.of(runner.JobFailed)] == [(Step.OUTPUT, "disk full")]
     assert (job.work_dir / runner.RAW_CHECKPOINT).is_file()
     assert (job.work_dir / runner.DIARIZED_CHECKPOINT).is_file()
-    assert list(archive.iterdir()) == [job.work_dir.parent]
-    assert (job.work_dir.parent / "transcription.txt").exists()
-    assert job.work_dir.exists()  # partial outputs stay hidden until JobDone
+    assert not archive.exists()  # partial outputs stay in the job folder
 
     channel = FakeChannel()
     runner.run_phase2(job, channel, lambda device: "pipeline")  # the retry replaces the rest
-    assert [p.name for p in archive.glob("[!.]*")] == [job.work_dir.parent.name]
+    assert [p.name for p in archive.iterdir()] == [job.spec.id]
+    assert (job.output_dir / "transcription.txt").exists()
+    assert channel.of(runner.JobDone)
 
 
 def test_phase2_with_changed_source_fails_without_diarizing(env):

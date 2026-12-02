@@ -128,9 +128,7 @@ def queue_status(service):
             update()
 
     def has_upload(job_id: str) -> bool:
-        with suppress(KeyError):
-            return (service.store.work_dir(job_id) / "input").exists()
-        return False
+        return (service.store.job_dir(job_id) / "input").exists()
 
     async def ask_remove(spec, status: JobStatus) -> None:
         name = spec.display_name
@@ -247,7 +245,7 @@ def queue_status(service):
                     native = app.native.main_window is not None
                     ui.button(
                         icon="folder_open" if native else "download",
-                        on_click=lambda: open_result(state.file_id),
+                        on_click=lambda: open_result(spec.id),
                     ).props(ROW_BUTTON).tooltip("Open result folder" if native else "Download")
                 if status in {JobStatus.FAILED, JobStatus.CANCELLED}:
                     ui.button(icon="replay", on_click=lambda: retry(spec.id)).props(
