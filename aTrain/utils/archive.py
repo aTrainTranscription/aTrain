@@ -48,6 +48,8 @@ def read_metadata_file(metadata_file_path, directory) -> dict:
         metadata = None
     if not isinstance(metadata, dict):
         metadata = {}
+    # A file truncated after "filename:" loads that key as None.
+    metadata = {key: value for key, value in metadata.items() if value is not None}
     return {**read_metadata_from_dir_name(directory), **metadata, "file_id": directory}
 
 

@@ -201,3 +201,12 @@ def test_read_archive_lists_other_transcriptions_next_to_empty_metadata(archive_
     assert [m["file_id"] for m in result] == ["bbb", "aaa"]
     assert result[0]["filename"] == "f.mp3"
     assert result[1]["filename"] == "-"
+
+
+def test_read_metadata_file_null_values_fall_back_to_dir_name(tmp_path):
+    # A file truncated right after "filename:" is valid YAML with a null value.
+    meta_path = tmp_path / "metadata.txt"
+    meta_path.write_text("timestamp:\nfilename:\n")
+    meta = archive.read_metadata_file(str(meta_path), _LONG)
+    assert meta["timestamp"] == _LONG[:20]
+    assert meta["filename"] == _LONG[20:]
