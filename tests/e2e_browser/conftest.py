@@ -7,6 +7,8 @@ yields that URL. Terminated on teardown.
 Individual tests receive Playwright's own `page` / `browser` fixtures from
 pytest-playwright and drive real Chromium against the running server.
 `test_host_check.py` only uses the server and sends plain HTTP requests.
+`atrain_user_dir` is the server's ATRAIN_USER_DIR, a temp dir, so tests can
+put a model there and read the transcripts.
 
 Kept in its own directory so `tests/ui/conftest.py`'s
 `pytest_plugins = ["nicegui.testing.user_plugin"]` does not apply here - the
@@ -20,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 
@@ -28,10 +31,15 @@ BOOT_TIMEOUT_S = 90
 
 
 @pytest.fixture(scope="session")
-def atrain_server(tmp_path_factory) -> Generator[str, None, None]:
+def atrain_user_dir(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("atrain")
+
+
+@pytest.fixture(scope="session")
+def atrain_server(tmp_path_factory, atrain_user_dir: Path) -> Generator[str, None, None]:
     # WAKEPY_FAKE_SUCCESS mirrors tests/ui/test_boot_serve.py - wakepy has no
     # backend on headless CI and raises without it.
-    env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1"}
+    env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1", "ATRAIN_USER_DIR": str(atrain_user_dir)}
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path_factory.mktemp("state"))
     # The subprocess must not look like it runs inside pytest: nicegui>=3's
