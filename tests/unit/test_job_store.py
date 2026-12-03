@@ -1,5 +1,6 @@
 """Unit tests for aTrain_core.jobs.JobStore (queue.json persistence)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,8 @@ def test_new_job_id_creates_the_job_folder(tmp_path):
     assert first != second
     assert store.job_dir(first).is_dir() and store.job_dir(second).is_dir()
     assert store.job_dir(first).parent == tmp_path / "queue" / "jobs"
+    store.add([make_spec(id=job_id) for job_id in (first, second)])
+    assert ids(JobStore(store.root, store.transcript_root)) == [first, second]
 
 
 def test_removing_a_finished_job_keeps_its_transcription(tmp_path):
@@ -68,14 +71,69 @@ def test_move(tmp_path):
     assert ids(JobStore(tmp_path, tmp_path / "transcriptions")) == ["c", "b", "a"]
 
 
-def test_unreadable_queue_is_moved_aside(tmp_path):
-    (tmp_path / "queue.json").write_text("{not json", encoding="utf-8")
-    store = JobStore(tmp_path, tmp_path / "transcriptions")
+def test_reload_distinguishes_missing_manifest_from_valid_empty_queue(tmp_path):
+    root = tmp_path / "queue"
+    store = JobStore(root, tmp_path / "transcriptions")
+    assert store.reload() is False
     assert store.jobs() == []
-    assert [p.name.startswith("queue.json.unreadable-") for p in tmp_path.iterdir()] == [True]
+    assert not root.exists()
+
+    root.mkdir()
+    store.path.write_text('{"schema_version": 1, "jobs": []}', encoding="utf-8")
+    assert store.reload() is True
+    assert store.jobs() == []
 
 
-def test_read_error_propagates_and_keeps_the_queue_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "{not json",
+        '{"schema_version": 2, "jobs": []}',
+        '{"schema_version": true, "jobs": []}',
+        '{"schema_version": 1, "jobs": {}}',
+    ],
+)
+def test_unreadable_queue_is_preserved(tmp_path, manifest):
+    path = tmp_path / "queue.json"
+    path.write_text(manifest, encoding="utf-8")
+    store = JobStore(tmp_path, tmp_path / "transcriptions")
+    assert path.read_text(encoding="utf-8") == manifest
+    with pytest.raises(jobs.QueueRecoveryError, match="Could not read the queue manifest"):
+        store.reload()
+    assert path.read_text(encoding="utf-8") == manifest
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("bad_id", ["", "..", "nested/folder", "nested\\folder", "C:drive"])
+def test_invalid_job_ids_cannot_be_added(tmp_path, bad_id):
+    store = JobStore(tmp_path, tmp_path / "transcriptions")
+    store.add([make_spec(id="a")])
+    saved = store.path.read_bytes()
+
+    with pytest.raises(ValueError, match="Invalid job ID"):
+        store.add([make_spec(id=bad_id)])
+
+    assert store.path.read_bytes() == saved
+    assert ids(store) == ["a"]
+
+
+@pytest.mark.parametrize("bad_id", [42, "../abandoned", "a"])
+def test_invalid_or_duplicate_manifest_ids_require_recovery(tmp_path, bad_id):
+    store = JobStore(tmp_path, tmp_path / "transcriptions")
+    store.add([make_spec(id="a"), make_spec(id="b")])
+    manifest = json.loads(store.path.read_bytes())
+    manifest["jobs"][1]["spec"]["id"] = bad_id
+    saved = json.dumps(manifest)
+    store.path.write_text(saved, encoding="utf-8")
+
+    with pytest.raises(jobs.QueueRecoveryError, match="Could not read the queue manifest"):
+        store.reload()
+
+    assert store.path.read_text(encoding="utf-8") == saved
+    assert ids(store) == ["a", "b"]
+
+
+def test_construction_defers_reads_and_reports_read_errors(tmp_path, monkeypatch):
     store = JobStore(tmp_path, tmp_path / "transcriptions")
     store.add([make_spec(id="a")])
     saved = store.path.read_bytes()
@@ -84,8 +142,9 @@ def test_read_error_propagates_and_keeps_the_queue_file(tmp_path, monkeypatch):
         raise PermissionError("antivirus")
 
     monkeypatch.setattr(Path, "read_text", denied)
-    with pytest.raises(PermissionError):
-        JobStore(tmp_path, tmp_path / "transcriptions")
+    reloaded = JobStore(tmp_path, tmp_path / "transcriptions")
+    with pytest.raises(jobs.QueueRecoveryError, match="antivirus"):
+        reloaded.reload()
 
     assert store.path.read_bytes() == saved
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith("queue.json")] == ["queue.json"]
@@ -140,7 +199,7 @@ def test_failed_save_preserves_memory_disk_and_files(tmp_path, monkeypatch, oper
     def disk_full(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr(jobs.os, "replace", disk_full)
+    monkeypatch.setattr("os.replace", disk_full)
     actions = {
         "update": lambda: store.update("a", status=JobStatus.QUEUED, error="changed"),
         "remove": lambda: store.remove("a"),
