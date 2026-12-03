@@ -23,17 +23,20 @@ async def page(client: Client):
         return
     # Imported here: it loads the engine modules (the splash screen has loaded torch by now).
     from aTrain.utils import queue_ui
-    from aTrain_core.jobs import QueueLockedError
+    from aTrain_core.jobs import QueueLockedError, QueueRecoveryError
 
+    service = None
+    queue_error = None
     try:
         service = await queue_ui.get_queue_service()
     except QueueLockedError:
-        service = None
-    locked = service is None
+        queue_error = queue_ui.LOCKED_TEXT
+    except QueueRecoveryError as error:
+        queue_error = f"The queue could not start. {error}"
     seed_defaults()
     with base_layout():
-        if locked:
-            ui.label(queue_ui.LOCKED_TEXT).classes("w-full p-3 bg-amber-100 text-dark rounded")
+        if queue_error:
+            ui.label(queue_error).classes("w-full p-3 bg-amber-100 text-dark rounded")
         with ui.element("div").classes(
             "w-full h-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10"
         ):
@@ -66,9 +69,9 @@ async def page(client: Client):
             else:
                 add = ui.button(on_click=file.upload, color="dark")
             add.props("no-caps unelevated").mark("add_to_queue")
-            add.set_enabled(not locked)
+            add.set_enabled(service is not None)
             update_add()
-        open_list = queue_status(service) if not locked else lambda: None
+        open_list = queue_status(service) if service is not None else lambda: None
 
     if not (FLATPAK or LINUX or MACOS) or app.native.main_window is None:
 

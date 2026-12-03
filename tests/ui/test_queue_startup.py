@@ -5,7 +5,7 @@ import asyncio
 import aTrain_core.transcribe  # noqa: F401  pre-import so the splash import is instant
 from aTrain.utils import queue_ui
 from aTrain_core.globals import METADATA_FILENAME
-from aTrain_core.jobs import FINAL_STATUSES, JobStatus
+from aTrain_core.jobs import FINAL_STATUSES, QUEUE_FILENAME, JobStatus
 from aTrain_core.outputs import write_checkpoint
 from aTrain_core.runner import RAW_CHECKPOINT
 from nicegui.testing import User
@@ -55,3 +55,24 @@ async def test_startup_publishes_to_the_archive_and_keeps_the_queue_lock(
             await user.should_see(queue_ui.LOCKED_TEXT)
     finally:
         await queue_ui._stop()
+
+
+async def test_page_explains_when_startup_cannot_read_the_queue(user: User, tmp_path):
+    manifest = tmp_path / "queue" / QUEUE_FILENAME
+    jobs = manifest.parent / "jobs"
+    upload = jobs / "recording" / "input" / "recording.mp3"
+    upload.parent.mkdir(parents=True)
+    upload.write_bytes(b"audio")
+    manifest.write_text("invalid JSON", encoding="utf-8")
+
+    await queue_ui.start_queue_service()
+    assert queue_ui._service is None
+    await user.open("/")
+    await user.should_see("The queue could not start.", retries=200)
+    await user.should_see("Could not read the queue manifest")
+    await user.should_not_see(queue_ui.LOCKED_TEXT)
+    await user.should_not_see(marker="queue_status")
+    (add_button,) = user.find(marker="add_to_queue").elements
+    assert not add_button.enabled
+    assert manifest.read_text(encoding="utf-8") == "invalid JSON"
+    assert upload.read_bytes() == b"audio"
