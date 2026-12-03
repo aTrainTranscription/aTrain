@@ -19,17 +19,20 @@ async def page(client: Client):
         return  # the window loaded the page again while the splash screen was waiting
     # Imported here: it loads the engine modules (the splash screen has loaded torch by now).
     from aTrain.utils import queue_ui
-    from aTrain_core.jobs import QueueLockedError
+    from aTrain_core.jobs import QueueLockedError, QueueRecoveryError
 
+    service = None
+    queue_error = None
     try:
         service = await queue_ui.get_queue_service()
     except QueueLockedError:
-        service = None
-    locked = service is None
+        queue_error = queue_ui.LOCKED_TEXT
+    except QueueRecoveryError as error:
+        queue_error = f"The queue could not start. {error}"
     seed_defaults()
     with base_layout():
-        if locked:
-            ui.label(queue_ui.LOCKED_TEXT).classes("w-full p-3 bg-amber-100 text-dark rounded")
+        if queue_error:
+            ui.label(queue_error).classes("w-full p-3 bg-amber-100 text-dark rounded")
 
         def update_add():
             count = len(files.names)
@@ -37,7 +40,7 @@ async def page(client: Client):
                 add.text = f"Add {count} files to queue" if count > 1 else "Add to queue"
             else:  # nothing in the queue yet
                 add.text = f"Transcribe {count} files" if count > 1 else "Transcribe"
-            add.set_enabled(bool(count) and not files.uploading and not locked)
+            add.set_enabled(bool(count) and not files.uploading and service is not None)
 
         async def add_to_queue():
             await files.submit()
@@ -54,4 +57,4 @@ async def page(client: Client):
                 add = ui.button("Add to queue", on_click=add_to_queue, color="dark")
                 add.props("no-caps unelevated").classes("w-full h-11 mt-1").mark("add_to_queue")
         update_add()
-        open_list = queue_status(service) if not locked else lambda: None
+        open_list = queue_status(service) if service is not None else lambda: None

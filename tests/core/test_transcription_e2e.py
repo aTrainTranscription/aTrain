@@ -72,6 +72,14 @@ def test_transcribe_short_clip(atrain_env):
     out = _transcribe(env, data_dir, "plain")
     for name in ("transcription.txt", "transcription.srt", "transcription.json"):
         assert (out / name).is_file(), f"missing output file: {name}"
+    for name in (
+        "transcription.txt",
+        "transcription_timestamps.txt",
+        "transcription_nvivo.txt",
+        "transcription_maxqda.txt",
+    ):
+        heading = (out / name).read_text(encoding="utf-8").splitlines()[0]
+        assert heading == f"Transcription for {out.name}"
     # Drop the "Transcription for <id>" header line; the rest is the transcript.
     body = "\n".join((out / "transcription.txt").read_text().splitlines()[2:])
     assert len(body.split()) >= 3, f"transcript body unexpectedly short: {body!r}"

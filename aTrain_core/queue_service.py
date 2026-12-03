@@ -14,7 +14,9 @@ from collections.abc import Callable
 from datetime import datetime
 from traceback import format_exc
 
-from aTrain_core.globals import TIMESTAMP_FORMAT
+import yaml
+
+from aTrain_core.globals import METADATA_FILENAME, TIMESTAMP_FORMAT
 from aTrain_core.jobs import (
     FINAL_STATUSES,
     JobSpec,
@@ -22,6 +24,7 @@ from aTrain_core.jobs import (
     JobStatus,
     JobStore,
     QueueLock,
+    QueueRecoveryError,
     Step,
 )
 from aTrain_core.runner import (
@@ -29,9 +32,9 @@ from aTrain_core.runner import (
     JobFailed,
     JobProgress,
     PhaseDied,
-    PhaseError,
     PhaseHandle,
     PhaseJob,
+    TranscriptionReady,
     launch_phase1,
     launch_phase2,
 )
@@ -63,25 +66,49 @@ class QueueService:
         self.cancelling = False  # the running job is being cancelled
         self._handle: PhaseHandle | None = None
         self._in_flight: str | None = None
-        self._phase_error: PhaseError | None = None
 
     # --- lifecycle --------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Take the queue lock (QueueLockedError if another process holds it), put jobs
-        that were running when the app stopped back into the queue, start scheduling."""
+        """Take the queue lock, recover the saved queue, and start scheduling."""
         self._lock.acquire()
-        self.store.reload()  # another aTrain may have changed the queue until now
+        try:
+            self._recover()
+            self._scheduler_task = asyncio.create_task(self._scheduler())
+            self._wake.set()
+        except OSError as e:
+            self._lock.release()
+            raise QueueRecoveryError(
+                f"Could not recover the queue at {self.store.root}: {e}"
+            ) from e
+        except BaseException:
+            self._lock.release()
+            raise
+
+    def _recover(self) -> None:
+        has_manifest = self.store.reload()
+        try:
+            folders = list(self.store.jobs_root.iterdir())
+        except FileNotFoundError:
+            folders = []
+        if not has_manifest:
+            if folders:
+                raise QueueRecoveryError(
+                    f"The queue manifest at {self.store.path} is missing, but working files "
+                    f"remain in {self.store.jobs_root}. Restore the queue manifest to resume."
+                )
+            # Record an empty queue before the first picker can stage an upload.
+            self.store.add([])
+            return
+
         for spec, state in self.store.jobs():
             if state.status == JobStatus.RUNNING:
                 self._guarded(spec.id, self._resume, spec.id)
         # leftovers: folders of finished jobs and without an entry (a page closed before adding)
         open_ids = {spec.id for spec, state in self.store.jobs() if state.status != JobStatus.DONE}
-        for folder in self.store.jobs_root.glob("*"):
+        for folder in folders:
             if folder.name not in open_ids:
                 shutil.rmtree(folder, ignore_errors=True)
-        self._scheduler_task = asyncio.create_task(self._scheduler())
-        self._wake.set()
 
     async def stop(self) -> None:
         """Kill the running child; its job goes back into the queue. Release the lock."""
@@ -211,7 +238,7 @@ class QueueService:
         checkpoints hold, so a job that comes back into the queue redoes only what is missing."""
         self._idle.clear()
         try:
-            if not (await self._run_phase(Step.TRANSCRIPTION, spec) and spec.speaker_detection):
+            if not await self._run_phase(Step.TRANSCRIPTION, spec):
                 return
             if self.cancelling:  # transcribed just before the kill
                 self._guarded(spec.id, self.store.update, spec.id, status=JobStatus.CANCELLED)
@@ -224,9 +251,7 @@ class QueueService:
             self._idle.set()
 
     async def _run_phase(self, step: Step, spec: JobSpec) -> bool:
-        """Run one child for the job. True if it ended without a result or a crash: it did
-        its step, and the job continues with the next one."""
-        self._phase_error = None
+        """Return whether the exited child completed the transcription for speaker detection."""
         try:
             if not spec.source.exists():
                 self._fail(spec.id, step, "Source file not found")
@@ -249,52 +274,72 @@ class QueueService:
             self._in_flight = None
             self._guarded(spec.id, self._fail, spec.id, step, f"Internal error: {e}", format_exc())
             return False
+
+        outcome: TranscriptionReady | JobDone | JobFailed | None = None
+        exitcode = None
         try:
             async for event in self._handle.events():
-                self._guarded(getattr(event, "job_id", self._in_flight), self._on_event, event)
-            # a result, a failure or a crash would have taken the job out of flight
-            return self._in_flight == spec.id
+                if isinstance(event, PhaseDied):
+                    exitcode = event.exitcode
+                elif getattr(event, "job_id", None) != spec.id:
+                    log.debug("Dropped event for a job that isn't in flight: %r", event)
+                elif isinstance(event, JobProgress):
+                    self.progress = event.current / (event.total or 1)
+                elif outcome is None and isinstance(
+                    event, (TranscriptionReady, JobDone, JobFailed)
+                ):
+                    outcome = event
         finally:
             self._handle = None
             self._in_flight = None
 
-    def _on_event(self, event) -> None:
-        if isinstance(event, PhaseError):
-            self._phase_error = event
-        elif isinstance(event, PhaseDied):
-            self._phase_died(event.exitcode)
-        elif getattr(event, "job_id", None) != self._in_flight:
-            log.debug("Dropped event for a job that isn't in flight: %r", event)
-        elif isinstance(event, JobProgress):
-            self.progress = event.current / (event.total or 1)
-        elif isinstance(event, JobDone):
-            self._in_flight = None
-            self.store.update(
-                event.job_id,
-                status=JobStatus.DONE,
-                audio_duration=event.audio_duration,
-                warnings=list(event.warnings),
-                finished_at=_now(),
+        # events() is exhausted only after the child has exited and released its model.
+        if isinstance(outcome, TranscriptionReady):
+            if step == Step.TRANSCRIPTION and spec.speaker_detection:
+                return True
+            self._guarded(spec.id, self._fail, spec.id, step, "Unexpected transcription outcome")
+        elif isinstance(outcome, JobDone):
+            self._guarded(spec.id, self._done, spec.id, outcome.audio_duration, outcome.warnings)
+        elif isinstance(outcome, JobFailed):
+            self._guarded(
+                spec.id, self._fail, spec.id, outcome.step, outcome.error, outcome.traceback
             )
-            shutil.rmtree(self.store.job_dir(event.job_id), ignore_errors=True)
-        elif isinstance(event, JobFailed):
-            self._in_flight = None
-            self._fail(event.job_id, event.step, event.error, event.traceback)
+        else:
+            self._guarded(spec.id, self._phase_died, spec, exitcode)
+        return False
 
-    def _phase_died(self, exitcode: int | None) -> None:
-        reason = (
-            self._phase_error.error if self._phase_error else f"process ended with code {exitcode}"
-        )
-        traceback = self._phase_error.traceback if self._phase_error else None
-        job_id, self._in_flight = self._in_flight, None
-        if job_id is not None:
+    def _phase_died(self, spec: JobSpec, exitcode: int | None) -> None:
+        if self.cancelling or self._stopping:
+            if self._recover_published_result(spec):
+                return
             if self.cancelling:
-                self.store.update(job_id, status=JobStatus.CANCELLED)
-            elif self._stopping:
-                self._resume(job_id)
+                self.store.update(spec.id, status=JobStatus.CANCELLED)
             else:
-                message = f"Processing stopped unexpectedly (possibly out of memory): {reason}"
-                self._fail(job_id, self.step, message, traceback)
+                self._resume(spec.id)
+            return
+        reason = (
+            f"process ended with code {exitcode}" if exitcode is not None else "no worker result"
+        )
+        message = f"Processing stopped unexpectedly (possibly out of memory): {reason}"
+        self._fail(spec.id, self.step, message)
+
+    def _recover_published_result(self, spec: JobSpec) -> bool:
+        """Handle a stop or cancel between the archive rename and the JobDone event."""
+        path = self.store.transcript_root / spec.id / METADATA_FILENAME
+        try:
+            metadata = yaml.safe_load(path.read_text(encoding="utf-8"))
+            duration = metadata["audio_duration"]
+            if metadata["file_id"] != spec.id or type(duration) is not int:
+                return False
+        except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
+            return False
+        warnings = []
+        if spec.export_dir is not None:
+            warnings.append(
+                "The result was saved before the worker stopped. Check the log for export warnings."
+            )
+        self._done(spec.id, duration, warnings)
+        return True
 
     # --- helpers ----------------------------------------------------------------------
 
@@ -302,6 +347,16 @@ class QueueService:
         """Back into the queue after a stop, a restart or a retry. The checkpoints stay, so
         finished work is reused."""
         self.store.update(job_id, status=JobStatus.QUEUED)
+
+    def _done(self, job_id: str, duration: int, warnings: list[str]) -> None:
+        self.store.update(
+            job_id,
+            status=JobStatus.DONE,
+            audio_duration=duration,
+            warnings=list(warnings),
+            finished_at=_now(),
+        )
+        shutil.rmtree(self.store.job_dir(job_id), ignore_errors=True)
 
     def _fail(self, job_id: str, step: Step, error: str, traceback: str | None = None) -> None:
         try:
