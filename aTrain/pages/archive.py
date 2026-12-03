@@ -21,7 +21,12 @@ def page():
 
                 btn_del_all = ui.button("Delete All", color="gray-100")
                 btn_del_all.props("size=0.8rem unelevated no-caps")
-                btn_del_all.on_click(dialog_delete)
+                btn_del_all.on_click(
+                    lambda: dialog_delete(
+                        "Are you sure you want to delete all transcriptions?",
+                        lambda: delete("all"),
+                    )
+                )
 
         with ui.list().classes("w-full").props("separator"):
             with ui.item():
@@ -54,5 +59,8 @@ def page():
                     )
                 )
                 btn_delete.on_click(
-                    lambda t=transcription: (delete(t["file_id"]), ui.navigate.reload())
+                    lambda t=transcription: dialog_delete(
+                        f"Are you sure you want to delete the transcription of {t['filename']}?",
+                        lambda: delete(t["file_id"]),
+                    )
                 )
