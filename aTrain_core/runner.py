@@ -10,7 +10,6 @@ import importlib
 import multiprocessing
 import os
 import signal
-import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import suppress
@@ -29,6 +28,7 @@ from aTrain_core.outputs import (
     write_checkpoint,
     write_final_outputs,
 )
+from aTrain_core.watchdog import start_parent_watchdog
 
 RAW_CHECKPOINT = "raw_transcript.json"
 DIARIZED_CHECKPOINT = "diarized_transcript.json"
@@ -278,7 +278,7 @@ def _load_factory(path: str) -> Callable:
 def _child_main(conn: Connection, work: Callable[[Channel], None]) -> NoReturn:
     # Ctrl-C in a terminal reaches the whole process group; the parent stops the child itself
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    _start_parent_watchdog()
+    start_parent_watchdog()
     code = 0
     try:
         work(conn)
@@ -292,19 +292,6 @@ def _child_main(conn: Connection, work: Callable[[Channel], None]) -> NoReturn:
     # Skip interpreter shutdown: faster-whisper can hang there
     # (https://github.com/guillaumekln/faster-whisper/issues/71).
     os._exit(code)
-
-
-def _start_parent_watchdog() -> None:
-    """Exit when the parent is gone (crash, force-quit), so no child keeps the GPU."""
-    parent = multiprocessing.parent_process()
-    if parent is None:
-        return
-
-    def watch() -> None:
-        parent.join()
-        os._exit(3)
-
-    threading.Thread(target=watch, name="parent-watchdog", daemon=True).start()
 
 
 # --- parent side ----------------------------------------------------------------------
