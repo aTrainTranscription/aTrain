@@ -76,7 +76,7 @@ def page():
                                         btn_delete.props("no-caps size=0.7rem unelevated")
                                         btn_delete.on_click(
                                             lambda m=model: dialog_delete(
-                                                "Are you sure you want to delete "
+                                                "Are you sure you want to delete the model "
                                                 f"{m.get('display_name', m['model'])} ({m['size']})?",
                                                 lambda: remove_model(m["model"]),
                                             )
