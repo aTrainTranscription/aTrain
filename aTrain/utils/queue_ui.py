@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from aTrain_core.globals import ATRAIN_DIR
+from aTrain_core.globals import ATRAIN_DIR, TRANSCRIPT_DIR
 from aTrain_core.jobs import JobSpec, JobStore, QueueLockedError
 from aTrain_core.queue_service import QueueService
 from aTrain_core.settings import ComputeType, Device
@@ -22,7 +22,7 @@ async def get_queue_service() -> QueueService:
     # No await before _service is set (start() doesn't wait for anything), so two
     # callers can't both create a service.
     if _service is None:
-        service = QueueService(JobStore(QUEUE_ROOT))
+        service = QueueService(JobStore(QUEUE_ROOT, TRANSCRIPT_DIR))
         await service.start()
         _service = service
         app.on_shutdown(_stop)
