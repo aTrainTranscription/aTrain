@@ -10,9 +10,11 @@ the module attribute being restored, with `snapshot_download` stubbed out.
 import inspect
 from unittest.mock import create_autospec
 
+import httpx
 import pytest
 from aTrain_core import load_resources
 from huggingface_hub import file_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 
 MODEL_INFO = {"repo_id": "aTrain-core/test", "revision": "abc", "repo_size": 10}
 
@@ -75,3 +77,32 @@ def test_hub_download_functions_accept_the_progress_bar(name):
     # download_model passes `_tqdm_bar` to both; a Hub upgrade that drops it
     # would only fail at download time.
     assert "_tqdm_bar" in inspect.signature(getattr(file_download, name)).parameters
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(httpx.ConnectError("[Errno 51] Network is unreachable"), id="httpx"),
+        pytest.param(LocalEntryNotFoundError("cannot find the files"), id="hub-offline"),
+    ],
+)
+def test_download_model_reports_a_network_failure_as_no_connection(tmp_path, monkeypatch, failure):
+    def offline(**kw):
+        raise failure
+
+    monkeypatch.setattr(load_resources, "snapshot_download", offline)
+
+    with pytest.raises(ConnectionError, match=r"^No connection to Hugging Face\.") as error:
+        load_resources.download_model(tmp_path, MODEL_INFO)
+
+    assert error.value.__cause__ is failure
+
+
+def test_download_model_passes_other_errors_through(tmp_path, monkeypatch):
+    def broken(**kw):
+        raise ValueError("bad revision")
+
+    monkeypatch.setattr(load_resources, "snapshot_download", broken)
+
+    with pytest.raises(ValueError, match="bad revision"):
+        load_resources.download_model(tmp_path, MODEL_INFO)
