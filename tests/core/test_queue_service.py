@@ -13,7 +13,7 @@ from aTrain_core.runner import (
     JobFailed,
     JobProgress,
     PhaseDied,
-    PhaseFinished,
+    TranscriptionReady,
 )
 from aTrain_core.settings import ComputeType, Device
 from tests.unit.test_jobs import make_spec
@@ -21,12 +21,13 @@ from tests.unit.test_jobs import make_spec
 
 class FakeHandle:
     """Behaves like a phase child running one job. Per job id, `outcomes` says what
-    happens: "done" (default), "fail", "crash" or "hang" (works until killed). A job with a
-    gate waits for it first."""
+    happens. A job with a gate waits for it first."""
 
     def __init__(self, launcher, phase, job):
         self.launcher, self.phase, self.job = launcher, phase, job
         self.killed = asyncio.Event()
+        self.reported = asyncio.Event()
+        self.loop = asyncio.get_running_loop()
 
     async def events(self):
         launcher, job = self.launcher, self.job
@@ -40,24 +41,34 @@ class FakeHandle:
         elif outcome == "crash":
             yield PhaseDied(1)
             return
+        elif outcome == "silent":
+            return
         elif outcome == "hang":
             await self.killed.wait()
+            yield PhaseDied(-9)
+            return
         elif self.phase == 1 and job.spec.speaker_detection:
-            job.work_dir.mkdir(parents=True, exist_ok=True)
-            outputs.write_checkpoint(
-                job.work_dir / RAW_CHECKPOINT,
-                transcript={"segments": []},
-                audio_duration=5,
-                source=job.spec.source,
-            )
+            path = job.work_dir / RAW_CHECKPOINT
+            if outputs.read_checkpoint(path, job.spec.source) is None:
+                outputs.write_checkpoint(
+                    path, transcript={"segments": []}, audio_duration=5, source=job.spec.source
+                )
+            yield TranscriptionReady(job_id)
         else:
             job.output_dir.mkdir(parents=True, exist_ok=True)
-            yield JobDone(job_id, 5, [])
-        # events sent before a kill still arrive
-        yield PhaseDied(-9) if self.killed.is_set() else PhaseFinished()
+            if outcome == "published":
+                settings = job.spec.to_settings(timestamp=job.timestamp, progress={})
+                outputs.create_metadata(settings, 5, job.output_dir)
+                await self.killed.wait()
+                yield PhaseDied(-9)
+                return
+            yield JobDone(job_id, 5, launcher.warnings.get(job_id, []))
+        self.reported.set()
+        if exit_gate := launcher.exit_gates.get((self.phase, job_id)):
+            await exit_gate.wait()
 
     def kill(self):
-        self.killed.set()
+        self.loop.call_soon_threadsafe(self.killed.set)
 
 
 class FakeLauncher:
@@ -66,6 +77,8 @@ class FakeLauncher:
         self.handles: list[FakeHandle] = []
         self.outcomes: dict[str, str] = {}
         self.gates: dict[str, asyncio.Event] = {}
+        self.exit_gates: dict[tuple[int, str], asyncio.Event] = {}
+        self.warnings: dict[str, list[str]] = {}
         self.launch_error_models: set[str] = set()
 
     def launch(self, phase):
@@ -97,9 +110,14 @@ def env(tmp_path, monkeypatch):
 def spec(tmp_path, job_id, **overrides):
     source = tmp_path / f"{job_id}.mp3"
     source.write_bytes(b"audio " + job_id.encode())
-    values = {"device": Device.CPU, "compute_type": ComputeType.INT8, "speaker_detection": False}
+    values = {
+        "device": Device.CPU,
+        "compute_type": ComputeType.INT8,
+        "speaker_detection": False,
+        "export_dir": None,
+    }
     values.update(overrides)
-    return make_spec(id=job_id, source=source, display_name=source.name, export_dir=None, **values)
+    return make_spec(id=job_id, source=source, display_name=source.name, **values)
 
 
 def status(store, job_id):
@@ -136,12 +154,14 @@ async def test_job_without_speaker_detection_is_done_in_phase_1(started):
     staged = store.job_dir("a") / "input" / "a.mp3"
     staged.parent.mkdir(parents=True)
     staged.write_bytes(b"audio")
+    launcher.warnings["a"] = ["Copy could not be completed"]
     job = spec(tmp_path, "a")
     service.enqueue([job.__class__.from_json({**job.to_json(), "source": str(staged)})])
     await settle(service)
 
     state = store.get("a")[1]
     assert state.status == JobStatus.DONE and (store.transcript_root / "a").is_dir()
+    assert state.warnings == ["Copy could not be completed"]
     assert [phase for phase, _ in launcher.launches] == [1]
     assert not store.job_dir("a").exists()  # with the upload in it
 
@@ -156,6 +176,27 @@ async def test_speaker_detection_runs_right_after_the_transcription(started):
     assert [phase for phase, _ in launcher.launches] == [1, 2, 1, 2]
     assert launcher.dispatched() == ["a", "a", "b", "b"]
     assert status(store, "a") == status(store, "b") == JobStatus.DONE
+
+
+async def test_next_phase_and_next_job_wait_for_worker_exit(started):
+    tmp_path, store, service, launcher = started
+    phase1_exit = launcher.exit_gates[(1, "a")] = asyncio.Event()
+    phase2_exit = launcher.exit_gates[(2, "a")] = asyncio.Event()
+    service.enqueue([spec(tmp_path, "a", speaker_detection=True), spec(tmp_path, "b")])
+
+    try:
+        await until(lambda: launcher.handles and launcher.handles[0].reported.is_set())
+        assert launcher.dispatched() == ["a"]
+        assert status(store, "a") == JobStatus.RUNNING
+        phase1_exit.set()
+        await until(lambda: len(launcher.handles) == 2 and launcher.handles[1].reported.is_set())
+        assert launcher.dispatched() == ["a", "a"]
+        phase2_exit.set()
+        await settle(service)
+        assert launcher.dispatched() == ["a", "a", "b"]
+    finally:
+        phase1_exit.set()
+        phase2_exit.set()
 
 
 async def test_jobs_run_in_queue_order(started):
@@ -225,6 +266,24 @@ async def test_cancel_the_running_job(started):
     assert len(launcher.launches) == 2  # b ran in a new child
 
 
+async def test_cancel_after_publication_before_outcome_keeps_completed_job(started):
+    tmp_path, store, service, launcher = started
+    launcher.outcomes["a"] = "published"
+    service.enqueue([spec(tmp_path, "a", export_dir=tmp_path / "export"), spec(tmp_path, "b")])
+    archived = store.transcript_root / "a"
+    await until(lambda: (archived / outputs.METADATA_FILENAME).is_file())
+    assert status(store, "a") == JobStatus.RUNNING
+
+    await service.cancel(["a"])
+    await settle(service)
+
+    state = store.get("a")[1]
+    assert state.status == JobStatus.DONE and state.audio_duration == 5
+    assert state.warnings and "export warnings" in state.warnings[0]
+    assert archived.is_dir() and launcher.handles[0].killed.is_set()
+    assert status(store, "b") == JobStatus.DONE
+
+
 async def test_clear_stops_running_job_before_removing_all_queue_files(started):
     tmp_path, store, service, launcher = started
     launcher.outcomes["a"] = "hang"
@@ -282,6 +341,7 @@ async def test_cancel_while_the_transcription_ends(started):
 
     assert status(store, "a") == JobStatus.CANCELLED and not service.cancelling
     assert [phase for phase, _ in launcher.launches] == [1]
+    assert (store.job_dir("a") / RAW_CHECKPOINT).is_file()
     service.retry("a")  # phase 1 reuses the transcription
     await settle(service)
     assert status(store, "a") == JobStatus.DONE
@@ -299,6 +359,7 @@ async def test_pause_during_transcription_does_not_start_phase_2(started):
     await until(lambda: status(store, "a") == JobStatus.QUEUED)  # back, with its transcription
     await asyncio.sleep(0.1)
     assert [phase for phase, _ in launcher.launches] == [1]
+    assert (store.job_dir("a") / RAW_CHECKPOINT).is_file()
 
     service.resume()
     await settle(service)
@@ -344,14 +405,16 @@ async def test_failed_job_does_not_stop_the_queue(started):
     assert status(store, "b") == JobStatus.DONE
 
 
-async def test_crash_while_working_fails_only_that_job(started):
+@pytest.mark.parametrize("outcome", ["crash", "silent"])
+async def test_exit_without_outcome_fails_only_that_job(started, outcome):
     tmp_path, store, service, launcher = started
-    launcher.outcomes["a"] = "crash"
-    service.enqueue([spec(tmp_path, "a"), spec(tmp_path, "b")])
-    await settle(service)
+    launcher.outcomes["a"] = outcome
+    service.enqueue([spec(tmp_path, "a", speaker_detection=True), spec(tmp_path, "b")])
+    await until(lambda: status(store, "b") == JobStatus.DONE)
 
+    assert status(store, "a") == JobStatus.FAILED
     assert "stopped unexpectedly" in store.get("a")[1].error
-    assert status(store, "b") == JobStatus.DONE
+    assert launcher.dispatched() == ["a", "b"]
 
 
 async def test_retry_runs_the_job_again_at_the_end(started):
