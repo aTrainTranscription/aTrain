@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from aTrain_core.globals import ATRAIN_DIR, TRANSCRIPT_DIR
-from aTrain_core.jobs import JobSpec, JobStore, QueueLockedError
+from aTrain_core.jobs import JobSpec, JobStore, QueueLockedError, QueueRecoveryError
 from aTrain_core.queue_service import QueueService
 from aTrain_core.settings import ComputeType, Device
 from nicegui import app
@@ -16,8 +16,7 @@ _service: QueueService | None = None
 
 
 async def get_queue_service() -> QueueService:
-    """The running queue service. Raises QueueLockedError if another aTrain process
-    holds the queue lock."""
+    """The running queue service. Raises if the queue is locked or cannot be recovered."""
     global _service
     # No await before _service is set (start() doesn't wait for anything), so two
     # callers can't both create a service.
@@ -30,11 +29,10 @@ async def get_queue_service() -> QueueService:
 
 
 async def start_queue_service() -> None:
-    """App startup: start the queue, so jobs of an earlier session continue. If another
-    aTrain process holds the lock, the pages show a banner instead."""
+    """Resume earlier jobs at startup. The transcribe page reports lock and recovery errors."""
     try:
         await get_queue_service()
-    except QueueLockedError:
+    except (QueueLockedError, QueueRecoveryError):
         pass
 
 
