@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import psutil
 import pytest
 from aTrain_core import runner
 from aTrain_core.globals import TIMESTAMP_FORMAT
+from aTrain_core.jobs import Step
 from tests.unit.test_jobs import make_spec
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sample_short.mp3"
@@ -71,8 +73,28 @@ def kinds(events) -> list[str]:
 def test_events_arrive_in_order(jobs):
     events = asyncio.run(drive(runner.launch_phase1(jobs[0], FACTORY)))
 
-    assert kinds(events) == ["JobDone", "PhaseFinished"]
-    assert [e.job_id for e in events if isinstance(e, runner.JobDone)] == ["job1"]
+    assert kinds(events) == ["JobDone"]
+    assert isinstance(events[0], runner.JobProgress)
+    assert isinstance(events[-1], runner.JobDone) and events[-1].job_id == "job1"
+
+
+def test_speaker_detection_job_reports_ready_after_transcription(jobs):
+    job = replace(jobs[0], spec=replace(jobs[0].spec, speaker_detection=True))
+    events = asyncio.run(drive(runner.launch_phase1(job, FACTORY)))
+
+    assert kinds(events) == ["TranscriptionReady"]
+    assert events[-1] == runner.TranscriptionReady("job1")
+    assert (job.work_dir / runner.RAW_CHECKPOINT).is_file()
+    assert not job.output_dir.exists()
+
+
+def test_factory_error_is_a_job_failure(jobs):
+    events = asyncio.run(drive(runner.launch_phase1(jobs[0], "tests.fakes.runner:missing")))
+
+    assert kinds(events) == ["JobFailed"]
+    assert events[-1].job_id == "job1"
+    assert events[-1].step == Step.TRANSCRIPTION
+    assert "missing" in events[-1].error
 
 
 def test_crash_during_job_gives_phase_died(jobs, monkeypatch):
@@ -110,7 +132,7 @@ def test_child_ignores_sigint_of_the_terminal(jobs, monkeypatch):
 
     events = asyncio.run(drive(handle, interrupt_when_transcribing))
 
-    assert kinds(events) == ["JobDone", "PhaseFinished"]
+    assert kinds(events) == ["JobDone"]
 
 
 HELPER = """
