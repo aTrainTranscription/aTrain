@@ -75,3 +75,53 @@ def test_hub_download_functions_accept_the_progress_bar(name):
     # download_model passes `_tqdm_bar` to both; a Hub upgrade that drops it
     # would only fail at download time.
     assert "_tqdm_bar" in inspect.signature(getattr(file_download, name)).parameters
+
+
+# --- get_model: leftovers of the Hub's local_dir bookkeeping ----------------
+
+DOWNLOAD_CACHE = ".cache/huggingface/download"
+
+
+@pytest.fixture
+def fake_hub(tmp_path, monkeypatch):
+    """One model whose fake download leaves the files plus the Hub's bookkeeping."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    monkeypatch.setattr(load_resources, "MODELS_DIR", models_dir)
+    monkeypatch.setattr(load_resources, "REQUIRED_MODELS_DIR", models_dir)
+    manifest = {"config.json": "sha256:0", "weights.bin": "sha256:0"}
+    monkeypatch.setattr(
+        load_resources, "load_model_config_file", lambda: {"fake": {"files": manifest}}
+    )
+    monkeypatch.setattr(load_resources, "verify_model", lambda path, manifest: [])
+
+    def download(model_path, model_info, progress=None):
+        model_path.mkdir(parents=True, exist_ok=True)
+        (model_path / "config.json").touch()
+        (model_path / "weights.bin").touch()
+        cache = model_path / DOWNLOAD_CACHE
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "weights.bin.incomplete").touch()
+        (cache / "weights.bin.metadata").touch()
+
+    monkeypatch.setattr(load_resources, "download_model", download)
+    return models_dir / "fake"
+
+
+def test_get_model_removes_incomplete_files_after_a_download(fake_hub):
+    load_resources.get_model("fake")
+
+    assert list((fake_hub / ".cache").rglob("*.incomplete")) == []
+    assert (fake_hub / "weights.bin").is_file()
+    assert (fake_hub / DOWNLOAD_CACHE / "weights.bin.metadata").is_file()
+
+
+def test_get_model_removes_an_incomplete_file_of_an_earlier_interrupted_download(fake_hub):
+    stale = fake_hub / DOWNLOAD_CACHE / "old.bin.incomplete"
+    stale.parent.mkdir(parents=True)
+    stale.touch()
+    (fake_hub / "config.json").touch()  # weights.bin is missing, so it downloads again
+
+    load_resources.get_model("fake")
+
+    assert not stale.exists()

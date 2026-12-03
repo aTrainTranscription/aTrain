@@ -75,6 +75,7 @@ def get_model(model: str, progress: DictProxy | None = None) -> Path:
     # `model_path.exists()` test would consider the model present from then on.
     if not model_path.exists() or find_missing_files(model_path, manifest):
         download_model(model_path, model_info, progress)
+        _remove_incomplete_files(model_path)
         problems = verify_model(model_path, manifest)
         if problems:
             message = _integrity_message(model, model_path, problems)
@@ -85,6 +86,12 @@ def get_model(model: str, progress: DictProxy | None = None) -> Path:
             raise ModelIntegrityError(message)
 
     return model_path
+
+
+def _remove_incomplete_files(model_path: Path) -> None:
+    """Delete the partial files the Hub keeps in `.cache` for a download that was quit midway."""
+    for partial_file in (model_path / ".cache").rglob("*.incomplete"):
+        partial_file.unlink()
 
 
 def _integrity_message(model: str, model_path: Path, problems: list[str]) -> str:
