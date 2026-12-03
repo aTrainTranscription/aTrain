@@ -85,6 +85,14 @@ def test_phase1_writes_outputs_for_jobs_without_speaker_detection(env):
     kinds = [type(e) for e in channel.events if not isinstance(e, runner.JobProgress)]
     assert kinds == [runner.JobDone]
     directory = job.output_dir
+    for name in (
+        "transcription.txt",
+        "transcription_timestamps.txt",
+        "transcription_nvivo.txt",
+        "transcription_maxqda.txt",
+    ):
+        heading = (directory / name).read_text(encoding="utf-8").splitlines()[0]
+        assert heading == f"Transcription for {job.spec.id}"
     assert (
         (directory / "transcription.txt")
         .read_text(encoding="utf-8")
@@ -106,7 +114,7 @@ def test_failing_job_sends_job_failed(env):
     assert [(f.job_id, f.step, f.error) for f in failed] == [
         ("a", Step.TRANSCRIPTION, "model error")
     ]
-    assert channel.of(runner.JobDone) == []
+    assert channel.events == failed
 
 
 def test_speaker_detection_goes_through_both_phases(env):
@@ -114,12 +122,16 @@ def test_speaker_detection_goes_through_both_phases(env):
     job = make_job(tmp_path, "a")
     phase1 = FakeChannel()
     runner.run_phase1(job, phase1, lambda key: FakeTranscriber())
-    assert phase1.of(runner.JobDone) == phase1.of(runner.JobFailed) == []
+    assert [e for e in phase1.events if not isinstance(e, runner.JobProgress)] == [
+        runner.TranscriptionReady(job.spec.id)
+    ]
     assert (job.work_dir / runner.RAW_CHECKPOINT).is_file()
+    assert not job.output_dir.exists()
 
     phase2 = FakeChannel()
     runner.run_phase2(job, phase2, lambda device: "pipeline")
 
+    assert phase2.events == [runner.JobDone(job.spec.id, audio_duration=1)]
     assert len(diarized) == 1 and (job.work_dir / runner.DIARIZED_CHECKPOINT).is_file()
     text = (job.output_dir / "transcription.txt").read_text(encoding="utf-8")
     assert "SPEAKER_00" in text
@@ -137,10 +149,12 @@ def test_valid_checkpoints_are_reused(env):
     def unexpected_load(key):
         pytest.fail("A valid checkpoint must not load a model")
 
-    runner.run_phase1(job, FakeChannel(), unexpected_load)
+    phase1 = FakeChannel()
+    runner.run_phase1(job, phase1, unexpected_load)
     phase2 = FakeChannel()
     runner.run_phase2(job, phase2, unexpected_load)
 
+    assert phase1.events == [runner.TranscriptionReady(job.spec.id)]
     assert diarized == []
     assert phase2.of(runner.JobDone)[0].audio_duration == 3
 

@@ -10,7 +10,6 @@ import importlib
 import multiprocessing
 import os
 import signal
-import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import suppress
@@ -29,6 +28,7 @@ from aTrain_core.outputs import (
     write_checkpoint,
     write_final_outputs,
 )
+from aTrain_core.watchdog import start_parent_watchdog
 
 RAW_CHECKPOINT = "raw_transcript.json"
 DIARIZED_CHECKPOINT = "diarized_transcript.json"
@@ -56,6 +56,13 @@ class JobProgress:
 
 
 @dataclass(frozen=True, slots=True)
+class TranscriptionReady:
+    """The raw transcript is saved and speaker detection is still pending."""
+
+    job_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class JobDone:
     job_id: str
     audio_duration: int
@@ -70,27 +77,21 @@ class JobFailed:
     traceback: str
 
 
-@dataclass(frozen=True, slots=True)
-class PhaseFinished:
-    pass
+PhaseOutcome = TranscriptionReady | JobDone | JobFailed
+ChildEvent = JobProgress | PhaseOutcome
 
 
-@dataclass(frozen=True, slots=True)
-class PhaseError:
-    error: str
-    traceback: str
-
-
-# made up by the parent when a child ended without PhaseFinished
 @dataclass(frozen=True, slots=True)
 class PhaseDied:
+    """The parent observed a child exit without an outcome."""
+
     exitcode: int | None
 
 
 class Channel(Protocol):
     """The child's side of the connection to the parent."""
 
-    def send(self, event: Any) -> None: ...
+    def send(self, event: ChildEvent) -> None: ...
 
 
 class EventProgress(dict):
@@ -144,6 +145,7 @@ def run_phase1(job: PhaseJob, channel: Channel, load_transcriber: Callable) -> N
     # no cleanup afterwards: the child ends with os._exit, which frees everything
     step = Step.TRANSCRIPTION
     log = make_logger(job.work_dir / WORK_LOG)
+    outcome: PhaseOutcome
     try:
         job.work_dir.mkdir(parents=True, exist_ok=True)
         checkpoint = read_checkpoint(job.work_dir / RAW_CHECKPOINT, job.spec.source)
@@ -174,11 +176,13 @@ def run_phase1(job: PhaseJob, channel: Channel, load_transcriber: Callable) -> N
             transcript, duration = checkpoint.transcript, checkpoint.audio_duration
             log("Reusing the saved transcription")
         if job.spec.speaker_detection:
-            return  # phase 2 detects the speakers and writes the outputs
-        step = Step.OUTPUT
-        _write_outputs(channel, job, transcript, duration, backend_of(job.spec.model))
+            outcome = TranscriptionReady(job.spec.id)
+        else:
+            step = Step.OUTPUT
+            outcome = _write_outputs(job, transcript, duration, backend_of(job.spec.model))
     except Exception as e:
-        _fail(channel, job, step, e, log)
+        outcome = _job_failed(job, step, e, log)
+    channel.send(outcome)
 
 
 def run_phase2(job: PhaseJob, channel: Channel, load_diarizer: Callable) -> None:
@@ -187,6 +191,7 @@ def run_phase2(job: PhaseJob, channel: Channel, load_diarizer: Callable) -> None
     # no cleanup afterwards: the child ends with os._exit, which frees everything
     step = Step.DIARIZATION
     log = make_logger(job.work_dir / WORK_LOG)
+    outcome: PhaseOutcome
     try:
         job.work_dir.mkdir(parents=True, exist_ok=True)
         source_stat = os.stat(job.spec.source)
@@ -224,12 +229,13 @@ def run_phase2(job: PhaseJob, channel: Channel, load_diarizer: Callable) -> None
             transcript = checkpoint.transcript
             log("Reusing the saved speaker detection")
         step = Step.OUTPUT
-        _write_outputs(channel, job, transcript, raw.audio_duration, backend_of(job.spec.model))
+        outcome = _write_outputs(job, transcript, raw.audio_duration, backend_of(job.spec.model))
     except Exception as e:
-        _fail(channel, job, step, e, log)
+        outcome = _job_failed(job, step, e, log)
+    channel.send(outcome)
 
 
-def _write_outputs(channel: Channel, job: PhaseJob, transcript: dict, duration: int, backend: str):
+def _write_outputs(job: PhaseJob, transcript: dict, duration: int, backend: str) -> JobDone:
     warnings = []
     if not job.output_dir.exists():  # else an earlier run ended after the rename
         staging = job.work_dir / "output"
@@ -244,13 +250,13 @@ def _write_outputs(channel: Channel, job: PhaseJob, transcript: dict, duration: 
         )
         job.output_dir.parent.mkdir(parents=True, exist_ok=True)
         os.replace(staging, job.output_dir)
-    channel.send(JobDone(job.spec.id, duration, warnings))
+    return JobDone(job.spec.id, duration, warnings)
 
 
-def _fail(channel: Channel, job: PhaseJob, step: Step, error: Exception, log) -> None:
+def _job_failed(job: PhaseJob, step: Step, error: Exception, log) -> JobFailed:
     with suppress(OSError):
         log(f"{step} failed: {error}")
-    channel.send(JobFailed(job.spec.id, step, str(error), format_exc()))
+    return JobFailed(job.spec.id, step, str(error), format_exc())
 
 
 # --- child entry points -------------------------------------------------------------
@@ -259,13 +265,19 @@ def _fail(channel: Channel, job: PhaseJob, step: Step, error: Exception, log) ->
 def phase1_main(
     job: PhaseJob, conn: Connection, factory: str = "aTrain_core.engine:load_transcriber"
 ) -> NoReturn:
-    _child_main(conn, lambda channel: run_phase1(job, channel, _load_factory(factory)))
+    def load_transcriber(key):
+        return _load_factory(factory)(key)
+
+    _child_main(conn, lambda channel: run_phase1(job, channel, load_transcriber))
 
 
 def phase2_main(
     job: PhaseJob, conn: Connection, factory: str = "aTrain_core.engine:load_diarizer"
 ) -> NoReturn:
-    _child_main(conn, lambda channel: run_phase2(job, channel, _load_factory(factory)))
+    def load_diarizer(device):
+        return _load_factory(factory)(device)
+
+    _child_main(conn, lambda channel: run_phase2(job, channel, load_diarizer))
 
 
 def _load_factory(path: str) -> Callable:
@@ -278,33 +290,17 @@ def _load_factory(path: str) -> Callable:
 def _child_main(conn: Connection, work: Callable[[Channel], None]) -> NoReturn:
     # Ctrl-C in a terminal reaches the whole process group; the parent stops the child itself
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    _start_parent_watchdog()
+    start_parent_watchdog()
     code = 0
     try:
         work(conn)
-        conn.send(PhaseFinished())
-    except BaseException as e:
+    except BaseException:
         code = 1
-        with suppress(Exception):
-            conn.send(PhaseError(str(e), format_exc()))
     with suppress(Exception):
         conn.close()
     # Skip interpreter shutdown: faster-whisper can hang there
     # (https://github.com/guillaumekln/faster-whisper/issues/71).
     os._exit(code)
-
-
-def _start_parent_watchdog() -> None:
-    """Exit when the parent is gone (crash, force-quit), so no child keeps the GPU."""
-    parent = multiprocessing.parent_process()
-    if parent is None:
-        return
-
-    def watch() -> None:
-        parent.join()
-        os._exit(3)
-
-    threading.Thread(target=watch, name="parent-watchdog", daemon=True).start()
 
 
 # --- parent side ----------------------------------------------------------------------
@@ -317,23 +313,23 @@ class PhaseHandle:
         self.process = process
         self.conn = conn
 
-    async def events(self) -> AsyncIterator[Any]:
-        """Yield the child's events in order. After the child has ended, yields PhaseDied
-        unless it sent PhaseFinished."""
-        finished = False
+    async def events(self) -> AsyncIterator[ChildEvent | PhaseDied]:
+        """Yield events in order and wait for the child to exit before ending the stream.
+        Yield PhaseDied if the child exited without an outcome."""
+        reported_outcome = False
         while True:
             alive = self.process.is_alive()
             for event in self._drain():
-                finished = finished or isinstance(event, PhaseFinished)
+                reported_outcome = reported_outcome or isinstance(event, PhaseOutcome)
                 yield event
             if not alive:
                 break
             await asyncio.sleep(POLL_INTERVAL)
-        await asyncio.to_thread(self.process.join)
-        if not finished:
+        self.process.join()  # is_alive() has confirmed exit, so join cannot block
+        if not reported_outcome:
             yield PhaseDied(self.process.exitcode)
 
-    def _drain(self) -> Iterator[Any]:
+    def _drain(self) -> Iterator[ChildEvent]:
         try:
             while self.conn.poll():
                 yield self.conn.recv()
