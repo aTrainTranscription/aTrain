@@ -29,7 +29,7 @@ BOOT_TIMEOUT_S = 90
 
 @pytest.fixture(scope="session")
 def atrain_server(tmp_path_factory) -> Generator[str, None, None]:
-    # A job takes wakepy's lock; headless CI has no backend, so fake success as in test_boot_serve.py.
+    # A job takes wakepy's lock; headless CI has no backend, so fake success instead of a failed-activation warning.
     env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1"}
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path_factory.mktemp("state"))
