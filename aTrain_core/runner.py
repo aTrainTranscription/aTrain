@@ -1,0 +1,360 @@
+"""Child processes that run the two phases of one job.
+
+Phase 1 loads Whisper and transcribes; phase 2 loads pyannote and detects speakers. Each
+child gets one job, sends events to the parent and exits, which frees its model. Children
+are spawned, and exit when the parent dies.
+"""
+
+import asyncio
+import importlib
+import multiprocessing
+import os
+import signal
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import suppress
+from dataclasses import dataclass, field
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
+from pathlib import Path
+from traceback import format_exc
+from typing import Any, NoReturn, Protocol
+
+from aTrain_core.engine import backend_of, decode, diarize
+from aTrain_core.jobs import JobSpec, Step
+from aTrain_core.outputs import (
+    make_logger,
+    read_checkpoint,
+    write_checkpoint,
+    write_final_outputs,
+)
+from aTrain_core.watchdog import start_parent_watchdog
+
+RAW_CHECKPOINT = "raw_transcript.json"
+DIARIZED_CHECKPOINT = "diarized_transcript.json"
+WORK_LOG = "log.txt"
+POLL_INTERVAL = 0.05
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseJob:
+    """What a child needs for one job."""
+
+    spec: JobSpec
+    timestamp: str  # JobState.started_at, used as the metadata timestamp
+    work_dir: Path  # queue/jobs/<id>/: checkpoints, log, outputs until complete
+    output_dir: Path  # transcriptions/<id>/, created complete by one rename
+
+
+# child -> parent
+@dataclass(frozen=True, slots=True)
+class JobProgress:
+    job_id: str
+    task: str
+    current: float
+    total: float
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptionReady:
+    """The raw transcript is saved and speaker detection is still pending."""
+
+    job_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class JobDone:
+    job_id: str
+    audio_duration: int
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class JobFailed:
+    job_id: str
+    step: Step
+    error: str
+    traceback: str
+
+
+PhaseOutcome = TranscriptionReady | JobDone | JobFailed
+ChildEvent = JobProgress | PhaseOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseDied:
+    """The parent observed a child exit without an outcome."""
+
+    exitcode: int | None
+
+
+class Channel(Protocol):
+    """The child's side of the connection to the parent."""
+
+    def send(self, event: ChildEvent) -> None: ...
+
+
+class EventProgress(dict):
+    """A progress dict that the existing progress code writes to, sent to the parent as
+    JobProgress events, at most every `interval` seconds. flush() sends the last value."""
+
+    def __init__(self, channel: Channel, job_id: str, interval: float = 0.2, clock=time.monotonic):
+        super().__init__(task="", current=0, total=1)
+        self._channel, self._job_id = channel, job_id
+        self._interval, self._clock = interval, clock
+        self._last_sent = float("-inf")
+        self._pending = False
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        task_changed = key == "task" and value != self.get("task")
+        super().__setitem__(key, value)
+        self._pending = True
+        if task_changed or self._clock() - self._last_sent >= self._interval:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self._pending:
+            return
+        self._channel.send(JobProgress(self._job_id, self["task"], self["current"], self["total"]))
+        self._last_sent, self._pending = self._clock(), False
+
+
+class CheckpointMissingError(Exception):
+    pass
+
+
+class SourceChangedError(Exception):
+    pass
+
+
+def _decode_unchanged(source: Path, source_stat: os.stat_result, log):
+    """Decode the source; fail if it changed since `source_stat` was taken, because the
+    checkpoints made from this audio are tied to `source_stat`."""
+    audio, duration = decode(source, log)
+    now = os.stat(source)
+    if (now.st_size, now.st_mtime_ns) != (source_stat.st_size, source_stat.st_mtime_ns):
+        raise SourceChangedError(
+            "The recording changed while it was read. Retry to transcribe it again."
+        )
+    return audio, duration
+
+
+def run_phase1(job: PhaseJob, channel: Channel, load_transcriber: Callable) -> None:
+    """Load Whisper and transcribe the job. A job without speaker detection also gets its
+    outputs written here. A saved transcription is reused without loading Whisper."""
+    # no cleanup afterwards: the child ends with os._exit, which frees everything
+    step = Step.TRANSCRIPTION
+    log = make_logger(job.work_dir / WORK_LOG)
+    outcome: PhaseOutcome
+    try:
+        job.work_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint = read_checkpoint(job.work_dir / RAW_CHECKPOINT, job.spec.source)
+        if checkpoint is None:
+            transcriber = load_transcriber(job.spec.model_key)
+            source_stat = os.stat(job.spec.source)
+            audio, duration = _decode_unchanged(job.spec.source, source_stat, log)
+            progress = EventProgress(channel, job.spec.id)
+            transcript = transcriber.transcribe(
+                audio,
+                language=job.spec.language,
+                initial_prompt=job.spec.initial_prompt,
+                temperature=job.spec.temperature,
+                progress=progress,
+                log=log,
+            )
+            progress.flush()
+            del audio
+            write_checkpoint(
+                job.work_dir / RAW_CHECKPOINT,
+                transcript=transcript,
+                audio_duration=duration,
+                source=job.spec.source,
+                source_stat=source_stat,
+            )
+            log("Transcription successful")
+        else:
+            transcript, duration = checkpoint.transcript, checkpoint.audio_duration
+            log("Reusing the saved transcription")
+        if job.spec.speaker_detection:
+            outcome = TranscriptionReady(job.spec.id)
+        else:
+            step = Step.OUTPUT
+            outcome = _write_outputs(job, transcript, duration, backend_of(job.spec.model))
+    except Exception as e:
+        outcome = _job_failed(job, step, e, log)
+    channel.send(outcome)
+
+
+def run_phase2(job: PhaseJob, channel: Channel, load_diarizer: Callable) -> None:
+    """Load pyannote, detect the job's speakers and write its outputs. A saved speaker
+    detection is reused without loading pyannote."""
+    # no cleanup afterwards: the child ends with os._exit, which frees everything
+    step = Step.DIARIZATION
+    log = make_logger(job.work_dir / WORK_LOG)
+    outcome: PhaseOutcome
+    try:
+        job.work_dir.mkdir(parents=True, exist_ok=True)
+        source_stat = os.stat(job.spec.source)
+        raw = read_checkpoint(job.work_dir / RAW_CHECKPOINT, job.spec.source, source_stat)
+        if raw is None:
+            raise CheckpointMissingError(
+                "The saved transcription is missing, or the recording changed after it "
+                "was transcribed. Retry to transcribe it again."
+            )
+        checkpoint = read_checkpoint(
+            job.work_dir / DIARIZED_CHECKPOINT, job.spec.source, source_stat
+        )
+        if checkpoint is None:
+            pipeline = load_diarizer(job.spec.device)
+            audio, _ = _decode_unchanged(job.spec.source, source_stat, log)
+            progress = EventProgress(channel, job.spec.id)
+            transcript = diarize(
+                pipeline,
+                audio,
+                raw.transcript,
+                speaker_count=job.spec.speaker_count,
+                progress=progress,
+                log=log,
+            )
+            progress.flush()
+            del audio
+            write_checkpoint(
+                job.work_dir / DIARIZED_CHECKPOINT,
+                transcript=transcript,
+                audio_duration=raw.audio_duration,
+                source=job.spec.source,
+                source_stat=source_stat,
+            )
+        else:
+            transcript = checkpoint.transcript
+            log("Reusing the saved speaker detection")
+        step = Step.OUTPUT
+        outcome = _write_outputs(job, transcript, raw.audio_duration, backend_of(job.spec.model))
+    except Exception as e:
+        outcome = _job_failed(job, step, e, log)
+    channel.send(outcome)
+
+
+def _write_outputs(job: PhaseJob, transcript: dict, duration: int, backend: str) -> JobDone:
+    warnings = []
+    if not job.output_dir.exists():  # else an earlier run ended after the rename
+        staging = job.work_dir / "output"
+        warnings = write_final_outputs(
+            job.spec.to_settings(timestamp=job.timestamp, progress={}),
+            transcript,
+            audio_duration=duration,
+            backend=backend,
+            work_log=job.work_dir / WORK_LOG,
+            export_dir=job.spec.export_dir,
+            directory=staging,
+        )
+        job.output_dir.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staging, job.output_dir)
+    return JobDone(job.spec.id, duration, warnings)
+
+
+def _job_failed(job: PhaseJob, step: Step, error: Exception, log) -> JobFailed:
+    with suppress(OSError):
+        log(f"{step} failed: {error}")
+    return JobFailed(job.spec.id, step, str(error), format_exc())
+
+
+# --- child entry points -------------------------------------------------------------
+
+
+def phase1_main(
+    job: PhaseJob, conn: Connection, factory: str = "aTrain_core.engine:load_transcriber"
+) -> NoReturn:
+    def load_transcriber(key):
+        return _load_factory(factory)(key)
+
+    _child_main(conn, lambda channel: run_phase1(job, channel, load_transcriber))
+
+
+def phase2_main(
+    job: PhaseJob, conn: Connection, factory: str = "aTrain_core.engine:load_diarizer"
+) -> NoReturn:
+    def load_diarizer(device):
+        return _load_factory(factory)(device)
+
+    _child_main(conn, lambda channel: run_phase2(job, channel, load_diarizer))
+
+
+def _load_factory(path: str) -> Callable:
+    """Resolve "module:name". Tests pass fakes this way, because a spawned child can't
+    see monkeypatches."""
+    module, name = path.split(":")
+    return getattr(importlib.import_module(module), name)
+
+
+def _child_main(conn: Connection, work: Callable[[Channel], None]) -> NoReturn:
+    # Ctrl-C in a terminal reaches the whole process group; the parent stops the child itself
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    start_parent_watchdog()
+    code = 0
+    try:
+        work(conn)
+    except BaseException:
+        code = 1
+    with suppress(Exception):
+        conn.close()
+    # Skip interpreter shutdown: faster-whisper can hang there
+    # (https://github.com/guillaumekln/faster-whisper/issues/71).
+    os._exit(code)
+
+
+# --- parent side ----------------------------------------------------------------------
+
+
+class PhaseHandle:
+    """The parent's side of one phase child."""
+
+    def __init__(self, process: BaseProcess, conn: Connection):
+        self.process = process
+        self.conn = conn
+
+    async def events(self) -> AsyncIterator[ChildEvent | PhaseDied]:
+        """Yield events in order and wait for the child to exit before ending the stream.
+        Yield PhaseDied if the child exited without an outcome."""
+        reported_outcome = False
+        while True:
+            alive = self.process.is_alive()
+            for event in self._drain():
+                reported_outcome = reported_outcome or isinstance(event, PhaseOutcome)
+                yield event
+            if not alive:
+                break
+            await asyncio.sleep(POLL_INTERVAL)
+        self.process.join()  # is_alive() has confirmed exit, so join cannot block
+        if not reported_outcome:
+            yield PhaseDied(self.process.exitcode)
+
+    def _drain(self) -> Iterator[ChildEvent]:
+        try:
+            while self.conn.poll():
+                yield self.conn.recv()
+        except (EOFError, OSError):
+            return
+
+    def kill(self) -> None:
+        self.process.kill()
+        self.process.join(5)
+
+
+def launch_phase1(job: PhaseJob, factory: str | None = None) -> PhaseHandle:
+    return _launch(phase1_main, job, factory, "aTrain phase 1")
+
+
+def launch_phase2(job: PhaseJob, factory: str | None = None) -> PhaseHandle:
+    return _launch(phase2_main, job, factory, "aTrain phase 2")
+
+
+def _launch(target, job: PhaseJob, factory: str | None, name: str) -> PhaseHandle:
+    # spawn on every platform: no inherited CUDA state and nothing copied from the GUI
+    context = multiprocessing.get_context("spawn")
+    parent_conn, child_conn = context.Pipe(duplex=False)
+    args = (job, child_conn) if factory is None else (job, child_conn, factory)
+    process = context.Process(target=target, args=args, name=name, daemon=False)
+    process.start()
+    child_conn.close()  # so the parent sees EOF when the child ends
+    return PhaseHandle(process, parent_conn)
