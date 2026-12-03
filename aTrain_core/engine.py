@@ -191,7 +191,7 @@ def decode(source: Path | BinaryIO, log: Log = print) -> tuple[np.ndarray, int]:
         log(f"File or path invalid: {e}")
         raise Exception(f"The file could not be read as audio. {e}") from e
     if len(audio) == 0:
-        log("File or path invalid: no audio samples")
+        log("File has no audio samples")
         raise Exception("This file has no audio track.")
     log("Audio file loaded and decoded")
     audio_duration = int(len(audio) / SAMPLING_RATE)
