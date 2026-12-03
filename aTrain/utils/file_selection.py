@@ -80,7 +80,9 @@ class FileSelection:
         if not self.native:
             self.uploader.run_method("pickFiles")
             return
-        self.add_paths([Path(p) for p in await self._pick(folder=False)])
+        picked = await self._pick(folder=False)
+        if picked:
+            self.add_paths([Path(path) for path in picked])
 
     async def browse_folder(self) -> None:
         picked = await self._pick(folder=True)

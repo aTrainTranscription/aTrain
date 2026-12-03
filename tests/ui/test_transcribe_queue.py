@@ -378,9 +378,10 @@ def drop(user: User, paths) -> None:
 
 @pytest.fixture
 def desktop(monkeypatch):
-    """A native window on Linux, where drops come from the window process."""
-    window = SimpleNamespace(signal_server_shutdown=lambda: None)
-    monkeypatch.setattr(app.native, "main_window", window)
+    """A Linux window that uses the desktop portal."""
+    monkeypatch.setattr(
+        app.native, "main_window", SimpleNamespace(signal_server_shutdown=lambda: None)
+    )
     monkeypatch.setattr(file_component, "LINUX", True)
 
 
@@ -418,12 +419,13 @@ async def test_an_open_portal_dialog_does_not_block_the_ui(
 
     with user:
         picking = asyncio.create_task(selection.browse_files())
-        await until(opened.is_set)
-        await selection.browse_files()  # a second click opens no second dialog
-    assert not picking.done() and calls == [False]
-
-    close.set()
-    await picking
+        try:
+            await until(opened.is_set)
+            await selection.browse_files()  # a second click opens no second dialog
+            assert not picking.done() and calls == [False]
+        finally:
+            close.set()
+            await picking
     assert selection.paths == [tmp_path / "a.mp3"]
 
 
@@ -531,6 +533,7 @@ async def test_browser_files_are_uploaded_when_added(service, selections, user: 
 
     jobs = service.jobs()
     assert [spec.display_name for spec, _ in jobs] == ["b", "c"]
+    assert all(spec.source.read_bytes() == b"audio" for spec, _ in jobs)
     assert all(
         spec.source == service.store.job_dir(spec.id) / "input" / spec.display_name
         for spec, _ in jobs
