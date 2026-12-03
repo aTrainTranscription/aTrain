@@ -21,7 +21,7 @@ def dialog_error(error: str, traceback: str):
             lbl_traceback = ui.label(traceback)
             lbl_traceback.classes("max-h-[30vh] overflow-auto w-full font-light text-xs p-2")
         ui.separator()
-        with ui.row().classes("justify-between w-full items-center"):
+        with ui.row().classes("justify-between w-full items-center sticky -bottom-8 -mb-8 pb-8 bg-white"):
             btn_copy = ui.button("Copy Error", color="gray-200", icon="content_copy")
             btn_copy.props("unelevated no-caps text-color=dark size=0.8rem")
             btn_exit = ui.button("Exit", color="dark")

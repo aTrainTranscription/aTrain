@@ -43,3 +43,10 @@ async def test_error_dialog_keeps_exit_and_copy_buttons(user: User):
     await _open_error_dialog(user)
     await user.should_see("Exit")
     await user.should_see("Copy Error")
+
+
+async def test_error_dialog_button_row_stays_visible_when_the_card_scrolls(user: User):
+    await _open_error_dialog(user)
+    exit_button = user.find(kind=ui.button, content="Exit").elements.pop()
+    button_row = exit_button.parent_slot.parent
+    assert {"sticky", "-bottom-8"} <= _classes(button_row)
