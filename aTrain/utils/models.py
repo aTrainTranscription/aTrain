@@ -110,22 +110,18 @@ async def download_model(model: str):
         dialog_download(progress, model)
         try:
             check_internet()
-            await run.cpu_bound(get_model, model=model, progress=progress)
+            # See run_pipeline: None or CancelledError means get_model() never ran.
+            if await run.cpu_bound(get_model, model=model, progress=progress) is None:
+                raise asyncio.CancelledError()
             close_dialog_download()
             ui.navigate.reload()
 
-        except BrokenProcessPool:
+        except (BrokenProcessPool, asyncio.CancelledError):
             if not existed:
                 remove_model(model)
             setup_process_pool()
             close_dialog_download()
             ui.navigate.reload()
-
-        except asyncio.CancelledError:
-            # See run_pipeline: raised by NiceGUI 4 once the pools are torn down.
-            remove_model(model)
-            close_dialog_download()
-            raise
 
         except SubprocessException as e:
             if not existed:

@@ -1,75 +1,134 @@
 """Stop button and cancellation handling.
 
-`nicegui.run.tear_down` (what the stop buttons used to call) shuts down the
-thread pool as well, and NiceGUI only rebuilds the process pool. `tear_down`
-is a no-op under pytest, so a stand-in with the real pool behaviour is used.
+Most tests run against NiceGUI's real worker pools. `run.tear_down` (what
+`stop_run` calls) is a no-op under pytest, so the `pools` fixture turns that
+check off and gives each test its own pools.
 """
 
 import asyncio
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from aTrain.utils import models, transcription
 from aTrain.utils.stop import stop_run
-from nicegui import run
+from nicegui import helpers, run, ui
+
+
+# Module level, so the worker process can unpickle them.
+def _transcribe(settings):
+    return settings  # the stubbed Settings is the file id
+
+
+def _slow_transcribe(settings):
+    time.sleep(60)
+
+
+def _get_model(model, progress):
+    return Path(model)
 
 
 @pytest.fixture
-def thread_pool():
-    original = run.thread_pool
+def pools(monkeypatch):
+    monkeypatch.setattr(helpers, "is_pytest", lambda: False)
+    original = run.process_pool, run.thread_pool
+    run.setup()
+    run.thread_pool = ThreadPoolExecutor()
     yield
-    run.thread_pool.shutdown(wait=False)
-    run.thread_pool = original
+    run.reset()
+    run.process_pool, run.thread_pool = original
 
 
-async def test_io_bound_works_after_stop(monkeypatch, thread_pool):
-    monkeypatch.setattr(run, "tear_down", lambda: run.thread_pool.shutdown(wait=False))
-    stop_run()
-    assert await run.io_bound(lambda: "ok") == "ok"
-
-
-async def test_pipeline_cancel_cleans_up_and_propagates(monkeypatch):
+@pytest.fixture
+def pipeline(monkeypatch):
+    """Stub run_pipeline's UI and file handling; record what it does."""
     import aTrain_core.transcribe as core_transcribe
 
     calls = []
 
-    async def cancelled(*args, **kwargs):
-        raise asyncio.CancelledError
-
     async def materialise(self, directory, filename):
         return directory / filename
 
-    monkeypatch.setattr(run, "cpu_bound", cancelled)
     monkeypatch.setattr(transcription, "dialog_process", lambda progress: None)
     monkeypatch.setattr(transcription, "check_inputs_transcribe", lambda *a: None)
-    monkeypatch.setattr(transcription, "close_dialog_process", lambda: calls.append("close"))
-    monkeypatch.setattr(transcription, "delete_transcription", lambda fid: calls.append(fid))
-    monkeypatch.setattr(transcription, "Settings", lambda **kw: None)
+    monkeypatch.setattr(transcription, "close_dialog_process", lambda: None)
+    monkeypatch.setattr(transcription, "delete_transcription", lambda f: calls.append("deleted"))
+    monkeypatch.setattr(transcription, "dialog_finished", lambda f: calls.append(f"finished {f}"))
+    monkeypatch.setattr(ui.navigate, "reload", lambda: calls.append("reload"))
+    monkeypatch.setattr(transcription, "Settings", lambda **kw: kw["file_id"])
+    monkeypatch.setattr(transcription, "ComputeType", lambda value: value)
     monkeypatch.setattr(transcription.UploadPayload, "materialise", materialise)
     monkeypatch.setattr(
         core_transcribe, "prepare_transcription", lambda path: (path, "file-id", "ts")
     )
-    monkeypatch.setattr(transcription, "ComputeType", lambda value: value)
-
-    with pytest.raises(asyncio.CancelledError):
-        await transcription.run_pipeline(transcription.UploadPayload(name="a.wav"))
-    assert calls == ["file-id", "close"]
+    monkeypatch.setattr(core_transcribe, "transcribe", _transcribe)
+    return calls
 
 
-async def test_download_cancel_cleans_up_and_propagates(monkeypatch):
-    calls = []
+async def _transcribe_once():
+    await transcription.run_pipeline(transcription.UploadPayload(name="a.wav"))
+
+
+async def test_io_bound_works_after_stop(pools):
+    stop_run()
+    assert await run.io_bound(lambda: "ok") == "ok"
+
+
+async def test_stop_kills_the_running_transcription(pools, pipeline, monkeypatch):
+    import aTrain_core.transcribe as core_transcribe
+
+    monkeypatch.setattr(core_transcribe, "transcribe", _slow_transcribe)
+    task = asyncio.create_task(_transcribe_once())
+    await asyncio.sleep(1)  # let the worker pick up the job
+    stop_run()
+    await asyncio.wait_for(task, timeout=10)
+    assert pipeline == ["deleted", "reload"]
+
+    monkeypatch.setattr(core_transcribe, "transcribe", _transcribe)
+    await _transcribe_once()
+    assert pipeline[-1] == "finished file-id"
+
+
+async def test_stop_while_no_worker_runs_rebuilds_the_pool(pools, pipeline):
+    """Stop during the upload: no job breaks, so no BrokenProcessPool is raised."""
+    stop_run()
+    await _transcribe_once()
+    assert pipeline == ["deleted", "reload"], "a run that never transcribed counted as finished"
+
+    await _transcribe_once()
+    assert pipeline[-1] == "finished file-id"
+
+
+async def test_pipeline_cancelled_takes_the_stop_path(pipeline, monkeypatch):
+    """NiceGUI 4 raises CancelledError where NiceGUI 3 returns None."""
 
     async def cancelled(*args, **kwargs):
         raise asyncio.CancelledError
 
+    rebuilt = []
     monkeypatch.setattr(run, "cpu_bound", cancelled)
-    monkeypatch.setattr(models, "dialog_download", lambda progress, model: None)
-    monkeypatch.setattr(models, "check_internet", lambda: None)
-    monkeypatch.setattr(models, "close_dialog_download", lambda: calls.append("close"))
-    monkeypatch.setattr(models, "remove_model", lambda m: calls.append(m))
+    monkeypatch.setattr(transcription, "setup_process_pool", lambda: rebuilt.append(True))
+    await _transcribe_once()
+    assert pipeline == ["deleted", "reload"]
+    assert rebuilt
 
-    with pytest.raises(asyncio.CancelledError):
-        await models.download_model("tiny")
-    assert calls == ["tiny", "close"]
+
+async def test_download_after_stop_while_no_worker_runs(pools, monkeypatch, tmp_path):
+    reloads = []
+    monkeypatch.setattr(models, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(models, "get_model", _get_model)
+    monkeypatch.setattr(models, "check_internet", lambda: None)
+    monkeypatch.setattr(models, "remove_model", lambda model: None)
+    monkeypatch.setattr(models, "dialog_download", lambda progress, model: None)
+    monkeypatch.setattr(models, "close_dialog_download", lambda: None)
+    monkeypatch.setattr(models, "dialog_error", lambda *a, **kw: pytest.fail("download failed"))
+    monkeypatch.setattr(ui.navigate, "reload", lambda: reloads.append(True))
+
+    stop_run()
+    await models.download_model("tiny")
+    assert await run.cpu_bound(_get_model, model="tiny", progress=None) == Path("tiny")
+    assert reloads == [True]
 
 
 def test_stop_buttons_use_stop_run():
