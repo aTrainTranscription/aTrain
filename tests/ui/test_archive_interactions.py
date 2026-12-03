@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import aTrain_core.globals as core_globals
 import pytest
 from aTrain.utils import archive as archive_utils
-from nicegui import app
+from nicegui import app, ui
 from nicegui.testing import User
 
 
@@ -97,12 +97,25 @@ async def test_archive_lists_seeded_transcriptions(user: User, archive_root):
     await user.should_see("recordingB")
 
 
-# --- per-row delete (no dialog) -------------------------------------------
+# --- per-row delete (asks first) -------------------------------------------
 
 
-async def test_archive_row_delete_button_removes_directory(user: User, archive_root):
+async def test_archive_row_delete_button_asks_before_deleting(user: User, archive_root):
     # One seeded row → the page shows exactly one "delete" button, so
     # user.find("delete").click() unambiguously targets that row's handler.
+    # The first 20 characters of the directory name are the timestamp slot, the
+    # rest is the filename the page shows.
+    _seed(archive_root, "2024-01-01-10-00-00-recordingA")
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    user.find("delete").click()
+    await user.should_see("Are you sure you want to delete")
+    question = user.find(kind=ui.label, content="Are you sure you want to delete").elements.pop()
+    assert "recordingA" in question.text
+    assert [p.name for p in archive_root.iterdir()] == ["2024-01-01-10-00-00-recordingA"]
+
+
+async def test_archive_row_delete_confirm_removes_directory(user: User, archive_root):
     # The handler calls delete_transcription(file_id) + ui.navigate.reload();
     # reload is a no-op in the in-process user fixture, so we assert on the
     # filesystem instead of re-rendering.
@@ -110,7 +123,19 @@ async def test_archive_row_delete_button_removes_directory(user: User, archive_r
     await user.open("/archive")
     await user.should_see("Archive", retries=100)
     user.find("delete").click()
+    await user.should_see("Are you sure you want to delete")
+    user.find("Confirm").click()
     assert list(archive_root.iterdir()) == []
+
+
+async def test_archive_row_delete_cancel_keeps_directory(user: User, archive_root):
+    _seed(archive_root, "rec1")
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    user.find("delete").click()
+    await user.should_see("Are you sure you want to delete")
+    user.find("Cancel").click()
+    assert [p.name for p in archive_root.iterdir()] == ["rec1"]
 
 
 # --- show buttons (mocked open_file_directory) ----------------------------
