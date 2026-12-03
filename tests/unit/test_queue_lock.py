@@ -2,9 +2,11 @@
 
 import subprocess
 import sys
+import time
 
 import pytest
 from aTrain_core.jobs import QueueLock, QueueLockedError
+from filelock import Timeout
 
 HOLD_LOCK = """
 import sys, time
@@ -17,10 +19,24 @@ time.sleep(60)
 """
 
 
-def acquire_and_release(root):
+def reacquire_after_exit(root):
     lock = QueueLock(root)
-    lock.acquire()
-    lock.release()
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            lock.acquire()
+        except QueueLockedError as error:
+            # Windows may release byte-range locks shortly after the process has exited.
+            if (
+                sys.platform != "win32"
+                or not isinstance(error.__cause__, Timeout)
+                or time.monotonic() >= deadline
+            ):
+                raise
+            time.sleep(0.05)
+        else:
+            lock.release()
+            return
 
 
 def test_lock_held_by_other_process_until_it_dies(tmp_path):
@@ -34,4 +50,4 @@ def test_lock_held_by_other_process_until_it_dies(tmp_path):
     finally:
         holder.kill()
         holder.wait(10)
-    acquire_and_release(tmp_path)
+    reacquire_after_exit(tmp_path)
