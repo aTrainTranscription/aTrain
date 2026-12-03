@@ -22,9 +22,7 @@ BOOT_TIMEOUT_S = 90  # generous; the server comes up in ~5-7 s locally
 
 
 def test_app_boots_and_serves(tmp_path):
-    # `aTrain start` wraps the server in wakepy's `keep.running()`, which raises
-    # on headless CI with no wakelock backend. WAKEPY_FAKE_SUCCESS is wakepy's
-    # documented escape hatch for exactly this (CI / no D-Bus).
+    # A job takes wakepy's lock, which raises on headless CI with no backend; WAKEPY_FAKE_SUCCESS is its escape hatch.
     env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1"}
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path)
