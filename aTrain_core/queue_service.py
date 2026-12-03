@@ -75,19 +75,11 @@ class QueueService:
         for spec, state in self.store.jobs():
             if state.status == JobStatus.RUNNING:
                 self._guarded(spec.id, self._resume, spec.id)
-        # files uploaded on a page that was closed before they were added to the queue
-        job_ids = {spec.id for spec, _ in self.store.jobs()}
-        for folder in self.store.uploads_root.glob("*"):
-            if folder.name not in job_ids:
+        # leftovers: folders of finished jobs and without an entry (a page closed before adding)
+        open_ids = {spec.id for spec, state in self.store.jobs() if state.status != JobStatus.DONE}
+        for folder in self.store.jobs_root.glob("*"):
+            if folder.name not in open_ids:
                 shutil.rmtree(folder, ignore_errors=True)
-        states = {state.file_id: state for _, state in self.store.jobs()}
-        for pending in self.store.transcript_root.glob("*/.pending"):
-            state = states.get(pending.parent.name)
-            if state is None:  # an orphan; leave it alone if it holds outputs
-                if len(list(pending.parent.iterdir())) == 1:
-                    shutil.rmtree(pending.parent, ignore_errors=True)
-            elif state.status == JobStatus.DONE:
-                shutil.rmtree(pending, ignore_errors=True)
         self._scheduler_task = asyncio.create_task(self._scheduler())
         self._wake.set()
 
@@ -164,9 +156,7 @@ class QueueService:
         self._wake.set()
 
     def remove(self, job_id: str) -> None:
-        if job_id == self._in_flight:
-            raise ValueError("The job is running; cancel it first")
-        self.store.remove(job_id)
+        self.store.remove(job_id)  # refuses a running job
 
     def clear_finished(self, job_ids: list[str]) -> None:
         """Remove those of the jobs that are still finished."""
@@ -246,7 +236,12 @@ class QueueService:
             self.progress = 0.0  # each phase reports from 0
             self.step = step
             self._in_flight = spec.id
-            job = PhaseJob(spec, started_at, self.store.work_dir(spec.id))
+            job = PhaseJob(
+                spec,
+                started_at,
+                self.store.job_dir(spec.id),
+                self.store.transcript_root / spec.id,
+            )
             self._handle = self._launch[step](job)
         except Exception as e:
             # e.g. queue.json can't be saved or the process can't start: fail this job
@@ -281,8 +276,7 @@ class QueueService:
                 warnings=list(event.warnings),
                 finished_at=_now(),
             )
-            shutil.rmtree(self.store.work_dir(event.job_id), ignore_errors=True)
-            shutil.rmtree(self.store.uploads_root / event.job_id, ignore_errors=True)
+            shutil.rmtree(self.store.job_dir(event.job_id), ignore_errors=True)
         elif isinstance(event, JobFailed):
             self._in_flight = None
             self._fail(event.job_id, event.step, event.error, event.traceback)
