@@ -5,8 +5,6 @@ processes and the CLI can use it without NiceGUI or torch.
 """
 
 import json
-import logging
-import os
 import shutil
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -131,6 +129,10 @@ class JobState:
         )
 
 
+class QueueRecoveryError(Exception):
+    """The queue cannot be opened safely with the files on disk."""
+
+
 class JobStore:
     """The queue on disk: one queue.json under `root`, rewritten atomically on every change.
     List order is queue order."""
@@ -140,11 +142,22 @@ class JobStore:
         self.path = root / QUEUE_FILENAME
         self.jobs_root = root / JOBS_DIRNAME
         self.transcript_root = transcript_root
-        self._jobs: list[tuple[JobSpec, JobState]] = self._load()
+        self._loaded_jobs: list[tuple[JobSpec, JobState]] | None = None
 
-    def reload(self) -> None:
-        """Read queue.json again, e.g. after taking the queue lock."""
-        self._jobs = self._load()
+    def reload(self) -> bool:
+        """Read queue.json after taking the queue lock.
+
+        Return whether a valid manifest exists, or raise QueueRecoveryError if it is unreadable.
+        """
+        jobs = self._load()
+        self._loaded_jobs = jobs or []
+        return jobs is not None
+
+    @property
+    def _jobs(self) -> list[tuple[JobSpec, JobState]]:
+        if self._loaded_jobs is None:
+            self._loaded_jobs = self._load() or []
+        return self._loaded_jobs
 
     def new_job_id(self, display_name: str) -> str:
         """Claim a file id that is free in queue/jobs/ and transcriptions/ and create the
@@ -161,12 +174,11 @@ class JobStore:
     def add(self, specs: list[JobSpec]) -> None:
         known = {spec.id for spec, _ in self._jobs}
         for spec in specs:
-            if spec.id in known:
-                raise ValueError(f"Job {spec.id} is already in the queue")
+            self._check_job_id(spec.id, known)
             known.add(spec.id)
         jobs = self._jobs + [(spec, JobState()) for spec in specs]
         self._save(jobs)
-        self._jobs = jobs
+        self._loaded_jobs = jobs
 
     def get(self, job_id: str) -> tuple[JobSpec, JobState]:
         return self._jobs[self._index(job_id)]
@@ -192,7 +204,7 @@ class JobStore:
         jobs = self._jobs.copy()
         jobs.insert(target, jobs.pop(index))
         self._save(jobs)
-        self._jobs = jobs
+        self._loaded_jobs = jobs
 
     def remove(self, *job_ids: str) -> None:
         """Remove the entries and delete their job folders. Source files outside the
@@ -203,7 +215,7 @@ class JobStore:
             raise ValueError(f"Cancel running jobs before removing them: {running}")
         jobs = [job for job in self._jobs if job[0].id not in job_ids]
         self._save(jobs)
-        self._jobs = jobs
+        self._loaded_jobs = jobs
         for job_id in job_ids:
             shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
@@ -223,23 +235,42 @@ class JobStore:
                 return index
         raise KeyError(job_id)
 
-    def _load(self) -> list[tuple[JobSpec, JobState]]:
-        if not self.path.exists():
-            return []
+    def _load(self) -> list[tuple[JobSpec, JobState]] | None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            if data.get("schema_version") != SCHEMA_VERSION:
-                raise ValueError(f"unsupported schema_version {data.get('schema_version')!r}")
-            return [
+            if not isinstance(data, dict):
+                raise ValueError("the manifest must be an object")
+            version = data.get("schema_version")
+            if type(version) is not int or version != SCHEMA_VERSION:
+                raise ValueError(f"unsupported schema_version {version!r}")
+            if not isinstance(data.get("jobs"), list):
+                raise ValueError("the manifest must contain a list of jobs")
+            jobs = [
                 (JobSpec.from_json(job["spec"]), JobState.from_json(job["state"]))
                 for job in data["jobs"]
             ]
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            unreadable = self.path.with_name(f"{QUEUE_FILENAME}.unreadable-{stamp}")
-            os.replace(self.path, unreadable)
-            logging.warning("Could not read %s (%s); moved it to %s", self.path, e, unreadable)
-            return []
+            ids = set()
+            for spec, _ in jobs:
+                self._check_job_id(spec.id, ids)
+                ids.add(spec.id)
+            return jobs
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+            raise QueueRecoveryError(
+                f"Could not read the queue manifest at {self.path}: {e}"
+            ) from e
+
+    @staticmethod
+    def _check_job_id(job_id: str, known: set[str]) -> None:
+        if (
+            not isinstance(job_id, str)
+            or job_id in ("", ".", "..")
+            or any(char in job_id for char in ("/", "\\", ":", "\0"))
+        ):
+            raise ValueError(f"Invalid job ID {job_id!r}")
+        if job_id in known:
+            raise ValueError(f"Job {job_id} is already in the queue")
 
     def _save(self, jobs: list[tuple[JobSpec, JobState]]) -> None:
         """Persist a proposed change before exposing it to readers or deleting files."""
