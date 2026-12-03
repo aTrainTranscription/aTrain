@@ -85,6 +85,14 @@ def test_phase1_writes_outputs_for_jobs_without_speaker_detection(env):
     kinds = [type(e) for e in channel.events if not isinstance(e, runner.JobProgress)]
     assert kinds == [runner.JobDone]
     directory = job.output_dir
+    for name in (
+        "transcription.txt",
+        "transcription_timestamps.txt",
+        "transcription_nvivo.txt",
+        "transcription_maxqda.txt",
+    ):
+        heading = (directory / name).read_text(encoding="utf-8").splitlines()[0]
+        assert heading == f"Transcription for {job.spec.id}"
     assert (
         (directory / "transcription.txt")
         .read_text(encoding="utf-8")

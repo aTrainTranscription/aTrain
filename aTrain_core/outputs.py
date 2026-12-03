@@ -25,20 +25,46 @@ from aTrain_core.output_formats.netflix_subtitles import netflix_issues, srt_doc
 from aTrain_core.settings import Settings
 
 
-def create_output_files(result, speaker_detection, directory: Path, language=None):
+def create_output_files(
+    result, speaker_detection, directory: Path, language=None, *, file_id: str | None = None
+):
     """Creates output files based on the transcription result."""
     create_json_file(result, directory)
     create_txt_file(
-        result, directory, speaker_detection, maxqda=False, timestamps=False, brackets=True
+        result,
+        directory,
+        speaker_detection,
+        maxqda=False,
+        timestamps=False,
+        brackets=True,
+        file_id=file_id,
     )
     create_txt_file(
-        result, directory, speaker_detection, maxqda=False, timestamps=True, brackets=True
+        result,
+        directory,
+        speaker_detection,
+        maxqda=False,
+        timestamps=True,
+        brackets=True,
+        file_id=file_id,
     )
     create_txt_file(
-        result, directory, speaker_detection, maxqda=False, timestamps=True, brackets=False
+        result,
+        directory,
+        speaker_detection,
+        maxqda=False,
+        timestamps=True,
+        brackets=False,
+        file_id=file_id,
     )  # NEW: NVivo output format
     create_txt_file(
-        result, directory, speaker_detection, maxqda=True, timestamps=True, brackets=True
+        result,
+        directory,
+        speaker_detection,
+        maxqda=True,
+        timestamps=True,
+        brackets=True,
+        file_id=file_id,
     )
     create_srt_file(result, directory, language)
 
@@ -50,7 +76,16 @@ def create_json_file(result, directory: Path):
         json.dump(result, json_file, ensure_ascii=False)
 
 
-def create_txt_file(result, directory: Path, speaker_detection, timestamps, maxqda, brackets=True):
+def create_txt_file(
+    result,
+    directory: Path,
+    speaker_detection,
+    timestamps,
+    maxqda,
+    brackets=True,
+    *,
+    file_id: str | None = None,
+):
     """Creates a TXT file for the transcription result."""
     segments = result["segments"]
     match maxqda, timestamps, brackets:
@@ -64,8 +99,9 @@ def create_txt_file(result, directory: Path, speaker_detection, timestamps, maxq
             filename = "transcription.txt"
     file_path = directory / filename
     with open(file_path, "w", encoding="utf-8") as file:
+        transcript_id = directory.name if file_id is None else file_id
         headline = (
-            f"Transcription for {directory.name}"
+            f"Transcription for {transcript_id}"
             + ("" if maxqda and speaker_detection else "\n")
             + ("" if speaker_detection else "\n")
         )
@@ -180,8 +216,8 @@ def write_final_outputs(
     export_dir: Path | None = None,
     directory: Path | None = None,
 ) -> list[str]:
-    """Write metadata, log and all output files into `directory` (its name is
-    settings.file_id; by default the archive folder), then the optional copy to
+    """Write metadata, log and all output files into `directory` (by default the
+    file ID's archive folder), then the optional copy to
     export_dir/<file_id>. Returns warnings: a failed copy is never an error, the result
     is in the archive anyway."""
 
@@ -195,7 +231,7 @@ def write_final_outputs(
         create_metadata(settings, audio_duration, directory)
     cues = finalize(transcript, backend)
     language = transcript.get("language", settings.language)
-    create_output_files(cues, settings.speaker_detection, directory, language)
+    create_output_files(cues, settings.speaker_detection, directory, language, file_id=file_id)
     log("Created output files")
     add_processing_time_to_metadata(directory)
     log("Processing time added to metadata")
