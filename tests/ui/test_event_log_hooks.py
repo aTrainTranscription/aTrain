@@ -33,6 +33,7 @@ def no_server(monkeypatch):
     # the other tests.
     monkeypatch.setattr(atrain_cli, "restrict_to_loopback_hosts", Mock())
     monkeypatch.setattr(ui, "run", Mock())
+    monkeypatch.setattr(app, "on_startup", Mock())  # the queue starts with the server
     monkeypatch.setattr(keep, "running", contextlib.nullcontext)
     # start() sets the pool's start method; keep that from leaking into other tests.
     monkeypatch.setattr(run, "process_pool_start_method", run.process_pool_start_method)

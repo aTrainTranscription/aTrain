@@ -31,7 +31,11 @@ BOOT_TIMEOUT_S = 90
 def atrain_server(tmp_path_factory) -> Generator[str, None, None]:
     # WAKEPY_FAKE_SUCCESS mirrors tests/ui/test_boot_serve.py - wakepy has no
     # backend on headless CI and raises without it.
-    env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1"}
+    env = {
+        **os.environ,
+        "WAKEPY_FAKE_SUCCESS": "1",
+        "ATRAIN_USER_DIR": str(tmp_path_factory.mktemp("atrain")),
+    }
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path_factory.mktemp("state"))
     # The subprocess must not look like it runs inside pytest: nicegui>=3's

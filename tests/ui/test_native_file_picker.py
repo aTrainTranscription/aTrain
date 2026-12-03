@@ -39,7 +39,7 @@ def macos_window(monkeypatch) -> Mock:
 
 async def test_select_file_opens_the_native_dialog_on_macos(macos_window, user: User):
     await user.open("/")
-    await user.should_see("Start", retries=100)
+    await user.should_see(marker="add_to_queue", retries=100)
 
     user.find(kind=ui.button, content="Select File").click()
 
@@ -85,7 +85,7 @@ async def test_the_open_portal_dialog_does_not_block_the_ui(portal_dialog, user:
     """The portal call ran on the event loop, so the server stopped answering while
     the dialog was open and the window showed "Connection lost"."""
     await user.open("/")
-    await user.should_see("Start", retries=100)
+    await user.should_see("Select File", retries=100)
     select_file = user.find(kind=ui.button, content="Select File")
     (button,) = select_file.elements
 

@@ -56,6 +56,16 @@ def read_metadata_from_dir_name(directory) -> dict:
     return metadata
 
 
+async def delete_all_transcriptions() -> None:
+    """Stop and clear the queue, with its job folders, then delete the archive."""
+    from aTrain.utils.queue_ui import get_queue_service
+
+    service = await get_queue_service()
+    await service.clear()
+    shutil.rmtree(service.store.jobs_root, ignore_errors=True)  # with unsubmitted uploads
+    delete_transcription("all")
+
+
 def delete_transcription(file_id) -> None:
     """A function that deletes a past transcription form the archive."""
     file_id = "" if file_id == "all" else file_id
