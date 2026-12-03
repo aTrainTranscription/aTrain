@@ -22,6 +22,7 @@ from aTrain_core.jobs import (
     JobStatus,
     JobStore,
     QueueLock,
+    QueueRecoveryError,
     Step,
 )
 from aTrain_core.runner import (
@@ -68,20 +69,45 @@ class QueueService:
     # --- lifecycle --------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Take the queue lock (QueueLockedError if another process holds it), put jobs
-        that were running when the app stopped back into the queue, start scheduling."""
+        """Take the queue lock, recover the saved queue, and start scheduling."""
         self._lock.acquire()
-        self.store.reload()  # another aTrain may have changed the queue until now
+        try:
+            self._recover()
+            self._scheduler_task = asyncio.create_task(self._scheduler())
+            self._wake.set()
+        except OSError as e:
+            self._lock.release()
+            raise QueueRecoveryError(
+                f"Could not recover the queue at {self.store.root}: {e}"
+            ) from e
+        except BaseException:
+            self._lock.release()
+            raise
+
+    def _recover(self) -> None:
+        has_manifest = self.store.reload()
+        try:
+            folders = list(self.store.jobs_root.iterdir())
+        except FileNotFoundError:
+            folders = []
+        if not has_manifest:
+            if folders:
+                raise QueueRecoveryError(
+                    f"The queue manifest at {self.store.path} is missing, but working files "
+                    f"remain in {self.store.jobs_root}. Restore the queue manifest to resume."
+                )
+            # Record an empty queue before the first picker can stage an upload.
+            self.store.add([])
+            return
+
         for spec, state in self.store.jobs():
             if state.status == JobStatus.RUNNING:
                 self._guarded(spec.id, self._resume, spec.id)
         # leftovers: folders of finished jobs and without an entry (a page closed before adding)
         open_ids = {spec.id for spec, state in self.store.jobs() if state.status != JobStatus.DONE}
-        for folder in self.store.jobs_root.glob("*"):
+        for folder in folders:
             if folder.name not in open_ids:
                 shutil.rmtree(folder, ignore_errors=True)
-        self._scheduler_task = asyncio.create_task(self._scheduler())
-        self._wake.set()
 
     async def stop(self) -> None:
         """Kill the running child; its job goes back into the queue. Release the lock."""

@@ -1,10 +1,11 @@
 """QueueService tests with a fake launcher: fake phase handles that answer like a child."""
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from aTrain_core import outputs
-from aTrain_core.jobs import JobStatus, JobStore, Step
+from aTrain_core.jobs import JobStatus, JobStore, QueueLockedError, QueueRecoveryError, Step
 from aTrain_core.queue_service import QueueService
 from aTrain_core.runner import (
     RAW_CHECKPOINT,
@@ -414,6 +415,115 @@ async def test_recovery_after_a_restart(env):
         assert not abandoned.exists() and not store.job_dir("done").exists()
     finally:
         await service.stop()
+
+
+@pytest.mark.parametrize(
+    "damaged_manifest",
+    [b"{not json", b'{"schema_version": 2, "jobs": []}', None],
+    ids=["malformed", "unsupported", "missing"],
+)
+async def test_recovery_preserves_upload_and_checkpoint(env, damaged_manifest):
+    _, store, service, launcher = env
+    upload = store.job_dir("a") / "input" / "recording.mp3"
+    upload.parent.mkdir(parents=True)
+    upload.write_bytes(b"staged upload")
+    store.add([make_spec(id="a", source=upload)])
+    store.update("a", status=JobStatus.RUNNING)
+    checkpoint = store.job_dir("a") / RAW_CHECKPOINT
+    outputs.write_checkpoint(
+        checkpoint, transcript={"segments": []}, audio_duration=5, source=upload
+    )
+    saved_manifest, saved_checkpoint = store.path.read_bytes(), checkpoint.read_bytes()
+    if damaged_manifest is None:
+        store.path.unlink()
+    else:
+        store.path.write_bytes(damaged_manifest)
+
+    try:
+        with pytest.raises(QueueRecoveryError, match="queue manifest"):
+            await service.start()
+        assert launcher.dispatched() == []
+        assert upload.read_bytes() == b"staged upload"
+        assert checkpoint.read_bytes() == saved_checkpoint
+        if damaged_manifest is None:
+            assert not store.path.exists()
+        else:
+            assert store.path.read_bytes() == damaged_manifest
+        assert list(store.root.glob("queue.json*")) == (
+            [] if damaged_manifest is None else [store.path]
+        )
+
+        store.path.write_bytes(saved_manifest)
+        recovered_store = JobStore(store.root, store.transcript_root)
+        recovered = QueueService(
+            recovered_store, launch_phase1=launcher.launch(1), launch_phase2=launcher.launch(2)
+        )
+        launcher.gates["a"] = asyncio.Event()
+        await recovered.start()
+        try:
+            await until(lambda: launcher.dispatched() == ["a"])
+            assert launcher.handles[0].job.spec.source == upload
+            assert checkpoint.read_bytes() == saved_checkpoint
+            launcher.gates["a"].set()
+            await settle(recovered)
+            assert status(recovered_store, "a") == JobStatus.DONE
+        finally:
+            launcher.gates["a"].set()
+            await recovered.stop()
+    finally:
+        await service.stop()
+
+
+async def test_fresh_queue_records_an_empty_manifest_before_staging(env):
+    _, store, service, launcher = env
+    assert not store.root.exists()
+    await service.start()
+    try:
+        upload = store.job_dir(store.new_job_id("unsubmitted.mp3")) / "input" / "unsubmitted.mp3"
+        upload.parent.mkdir()
+        upload.write_bytes(b"audio")
+    finally:
+        await service.stop()
+
+    next_store = JobStore(store.root, store.transcript_root)
+    assert next_store.reload() is True
+    next_service = QueueService(next_store, launch_phase1=launcher.launch(1))
+    await next_service.start()
+    try:
+        assert not upload.exists()
+        assert next_service.jobs() == []
+        assert launcher.dispatched() == []
+    finally:
+        await next_service.stop()
+
+
+async def test_locked_queue_start_does_not_read_manifest_or_clean_folders(started, monkeypatch):
+    tmp_path, store, service, launcher = started
+    service.pause()
+    service.enqueue([spec(tmp_path, "a")])
+    upload = store.job_dir("unsubmitted") / "input" / "upload.mp3"
+    upload.parent.mkdir(parents=True)
+    upload.write_bytes(b"staged upload")
+    manifest = store.path.read_bytes()
+    read_text = Path.read_text
+
+    def read_only_when_locked(path, *args, **kwargs):
+        if path == store.path:
+            pytest.fail("another service read the manifest before acquiring the lock")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", read_only_when_locked)
+        other = QueueService(JobStore(store.root, store.transcript_root))
+        with pytest.raises(QueueLockedError, match="already running"):
+            await other.start()
+
+    assert store.path.read_bytes() == manifest
+    assert upload.read_bytes() == b"staged upload"
+    service.resume()
+    await settle(service)
+    assert launcher.dispatched() == ["a"]
+    assert status(store, "a") == JobStatus.DONE
 
 
 async def test_stop_puts_the_running_job_back(env):
