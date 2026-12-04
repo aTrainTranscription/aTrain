@@ -1,7 +1,6 @@
 import os
 import traceback
 from concurrent.futures.process import BrokenProcessPool
-from multiprocessing import Manager
 
 from aTrain.components.dialogs.download import close_dialog_download, dialog_download
 from aTrain.components.dialogs.error import dialog_error
@@ -9,6 +8,7 @@ from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS_DIR
 from aTrain_core.integrity import find_missing_files
 from aTrain_core.load_resources import get_model, load_model_config_file, remove_model
 from aTrain_core.settings import load_languages
+from aTrain_core.watchdog import watched_manager
 from huggingface_hub.utils import get_session
 from nicegui import run, ui
 from nicegui.run import SubprocessException
@@ -96,7 +96,7 @@ async def download_model(model: str):
     # was there before, such as a model copied by hand (#334). get_model() itself
     # discards a folder that fails its checksums after a download.
     existed = (MODELS_DIR / model).exists()
-    with Manager() as manager:
+    with watched_manager() as manager:
         progress = manager.dict({"current": 0, "total": 999999})
         dialog_download(progress, model)
         try:

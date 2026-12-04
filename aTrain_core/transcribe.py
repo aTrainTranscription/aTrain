@@ -51,6 +51,9 @@ def prepare_transcription(file: Path) -> tuple[Path, str, str]:
 def transcribe(settings: Settings):
     """Transcribes audio file with specified parameters."""
 
+    # The app runs this in a NiceGUI pool worker, which outlives a force-quit app
+    # without a watchdog of its own (#395).
+    start_parent_watchdog()
     backend = engine.backend_of(settings.model)
     write_logfile("Directory created", settings.file_id)
     audio_array, audio_duration = load_audio(settings)
