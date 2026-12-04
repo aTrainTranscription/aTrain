@@ -6,7 +6,9 @@ from importlib.resources import files
 from multiprocessing.managers import DictProxy
 from pathlib import Path
 
+import httpx
 from huggingface_hub import file_download, snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 from tqdm.auto import tqdm
 
 from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS, REQUIRED_MODELS_DIR
@@ -52,6 +54,10 @@ def download_model(model_path: Path, model_info: dict, progress: DictProxy | Non
             local_dir=model_path,
             max_workers=1,
         )
+    except (httpx.TransportError, LocalEntryNotFoundError) as e:
+        raise ConnectionError(
+            "No connection to Hugging Face. Check the internet connection and start the download again."
+        ) from e
     finally:
         file_download.http_get = original_http_get
         file_download.xet_get = original_xet_get

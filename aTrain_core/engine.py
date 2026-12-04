@@ -183,10 +183,16 @@ def decode(source: Path | BinaryIO, log: Log = print) -> tuple[np.ndarray, int]:
         audio = decode_audio(
             source.as_posix() if isinstance(source, Path) else source, sampling_rate=SAMPLING_RATE
         )
+    except IndexError as e:
+        # PyAV fails with "tuple index out of range" when the file has no audio stream.
+        log(f"File or path invalid: {e}")
+        raise Exception("This file has no audio track.") from e
     except Exception as e:
         log(f"File or path invalid: {e}")
-        raise Exception("""Check file & path: File either has no audio or the name of the file path or file includes spaces.
-                        Please remove or exchange them with underscores.""") from e
+        raise Exception(f"The file could not be read as audio. {e}") from e
+    if len(audio) == 0:
+        log("File has no audio samples")
+        raise Exception("This file has no audio track.")
     log("Audio file loaded and decoded")
     audio_duration = int(len(audio) / SAMPLING_RATE)
     log("Audio duration calculated")
