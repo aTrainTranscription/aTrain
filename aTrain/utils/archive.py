@@ -39,11 +39,18 @@ def read_all_metadata(all_directories) -> list:
 
 
 def read_metadata_file(metadata_file_path, directory) -> dict:
-    """A function that reads the content of a metadata file for a given transcription."""
-    with open(metadata_file_path, encoding="utf-8") as metadata_file:
-        metadata: dict = yaml.safe_load(metadata_file)
-        metadata["file_id"] = directory
-    return metadata
+    """A function that reads the content of a metadata file for a given transcription.
+    An empty, partial or invalid file falls back to the metadata from the directory name."""
+    try:
+        with open(metadata_file_path, encoding="utf-8") as metadata_file:
+            metadata = yaml.safe_load(metadata_file)
+    except (yaml.YAMLError, UnicodeDecodeError):
+        metadata = None
+    if not isinstance(metadata, dict):
+        metadata = {}
+    # A file truncated after "filename:" loads that key as None.
+    metadata = {key: value for key, value in metadata.items() if value is not None}
+    return {**read_metadata_from_dir_name(directory), **metadata, "file_id": directory}
 
 
 def read_metadata_from_dir_name(directory) -> dict:
