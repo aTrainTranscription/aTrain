@@ -113,12 +113,13 @@ async def run_pipeline(payload: UploadPayload):
 
         except (BrokenProcessPool, asyncio.CancelledError):
             # CancelledError is a BaseException, so the handlers below never see it.
+            # On quit NiceGUI cancels this handler and kills the worker afterwards in
+            # run.tear_down(). Leave the half-finished run and the pools to that.
+            if not app.is_started:
+                return
             if file_id is not None:
                 delete_transcription(file_id)
-            # On shutdown NiceGUI cancels this handler before run.tear_down(). A new
-            # pool here would hide the running worker from tear_down() and keep it alive.
-            if not app.is_stopping:
-                setup_process_pool()
+            setup_process_pool()
             close_dialog_process()
             ui.navigate.reload()
 

@@ -11,7 +11,8 @@ from concurrent.futures.process import BrokenProcessPool
 
 import pytest
 from aTrain.utils import models
-from nicegui import run, ui
+from nicegui import app, run, ui
+from nicegui.app.app import State
 from nicegui.run import SubprocessException
 
 
@@ -20,6 +21,7 @@ def models_dir(tmp_path, monkeypatch):
     """Point MODELS_DIR at tmp_path and stub what download_model() touches besides
     the folder: the dialogs, the worker pool, the page reload and remove_model."""
     monkeypatch.setattr(models, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(app, "_state", State.STARTED)  # a download runs only while the app is up
     monkeypatch.setattr(
         models,
         "remove_model",
