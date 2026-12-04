@@ -9,6 +9,7 @@ from aTrain.components.dialogs.error import dialog_error
 from aTrain.components.dialogs.finished import dialog_finished
 from aTrain.components.dialogs.process import close_dialog_process, dialog_process
 from aTrain.utils.archive import delete_transcription
+from aTrain.utils.keep_awake import keep_awake
 from aTrain_core.settings import ComputeType, Device, Settings, check_inputs_transcribe
 from aTrain_core.watchdog import watched_manager
 from nicegui import app, events, run, ui
@@ -102,7 +103,8 @@ async def run_pipeline(payload: UploadPayload):
                 cpu_threads=int(state.get("cpu_threads", 0)) or 0,
                 progress=progress,
             )
-            await run.cpu_bound(transcribe, settings=settings)
+            with keep_awake():
+                await run.cpu_bound(transcribe, settings=settings)
             close_dialog_process()
             dialog_finished(file_id)
 

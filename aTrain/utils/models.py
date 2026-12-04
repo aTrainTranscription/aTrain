@@ -4,6 +4,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 from aTrain.components.dialogs.download import close_dialog_download, dialog_download
 from aTrain.components.dialogs.error import dialog_error
+from aTrain.utils.keep_awake import keep_awake
 from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS_DIR
 from aTrain_core.integrity import find_missing_files
 from aTrain_core.load_resources import get_model, load_model_config_file, remove_model
@@ -101,7 +102,8 @@ async def download_model(model: str):
         dialog_download(progress, model)
         try:
             check_internet()
-            await run.cpu_bound(get_model, model=model, progress=progress)
+            with keep_awake():
+                await run.cpu_bound(get_model, model=model, progress=progress)
             close_dialog_download()
             ui.navigate.reload()
 
