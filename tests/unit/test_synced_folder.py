@@ -12,5 +12,7 @@ def test_in_onedrive(monkeypatch):
     assert in_onedrive(Path(r"C:\Users\ana\OneDrive - Uni Graz\Documents\aTrain"))
     assert not in_onedrive(Path(r"C:\Users\ana\OneDrive - Uni Graz2\aTrain"))
     assert not in_onedrive(Path(r"C:\Users\ana\Documents\aTrain"))
+    assert in_onedrive(Path(r"C:\Users\ana\Local\..\OneDrive - Uni Graz\Documents\aTrain"))
+    assert not in_onedrive(Path(r"C:\Users\ana\OneDrive - Uni Graz\..\Documents\aTrain"))
     monkeypatch.setattr(sys, "platform", "linux")
     assert not in_onedrive(Path(r"C:\Users\ana\OneDrive - Uni Graz\Documents\aTrain"))
