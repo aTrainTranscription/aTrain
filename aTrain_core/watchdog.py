@@ -1,4 +1,4 @@
-"""Own module without heavy imports: the manager process in transcribe.py imports it too."""
+"""Own module without heavy imports: every watched manager process imports it."""
 
 import multiprocessing
 import os
@@ -27,8 +27,8 @@ def start_parent_watchdog() -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def watched_manager() -> SyncManager:
+def watched_manager(ctx=None) -> SyncManager:
     """A started multiprocessing Manager whose server process exits with its parent."""
-    manager = SyncManager()
+    manager = SyncManager(ctx=ctx)
     manager.start(start_parent_watchdog)  # Manager() takes no initializer
     return manager

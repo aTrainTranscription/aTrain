@@ -75,7 +75,12 @@ def test_processes_of_the_app_exit_when_it_is_killed(job, tmp_path):
         [sys.executable, str(script), job, str(busy)], stdout=subprocess.PIPE, text=True, env=env
     )
     try:
-        child = psutil.Process(int(app.stdout.readline()))
+        line = []
+        reader = threading.Thread(target=lambda: line.append(app.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(60)
+        assert line and line[0].strip(), "the app did not start its worker"
+        child = psutil.Process(int(line[0]))
         deadline = time.monotonic() + 60
         while not busy.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -92,6 +97,9 @@ def test_processes_of_the_app_exit_when_it_is_killed(job, tmp_path):
 
 def test_watchdog_does_nothing_in_a_process_without_a_parent():
     # The CLI calls transcribe() and get_model() in its main process.
+    from aTrain_core import watchdog
+
     before = threading.active_count()
     start_parent_watchdog()
     assert threading.active_count() == before
+    assert not watchdog._started
