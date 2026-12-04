@@ -115,7 +115,10 @@ async def run_pipeline(payload: UploadPayload):
             # CancelledError is a BaseException, so the handlers below never see it.
             if file_id is not None:
                 delete_transcription(file_id)
-            setup_process_pool()
+            # On shutdown NiceGUI cancels this handler before run.tear_down(). A new
+            # pool here would hide the running worker from tear_down() and keep it alive.
+            if not app.is_stopping:
+                setup_process_pool()
             close_dialog_process()
             ui.navigate.reload()
 
