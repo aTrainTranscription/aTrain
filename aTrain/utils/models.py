@@ -109,12 +109,12 @@ async def download_model(model: str):
             ui.navigate.reload()
 
         except (BrokenProcessPool, asyncio.CancelledError):
+            # See run_pipeline: on quit, run.tear_down() kills the worker after this.
+            if not app.is_started:
+                return
             if not existed:
                 remove_model(model)
-            # On shutdown NiceGUI cancels this handler before run.tear_down(). A new
-            # pool here would hide the running worker from tear_down() and keep it alive.
-            if not app.is_stopping:
-                setup_process_pool()
+            setup_process_pool()
             close_dialog_download()
             ui.navigate.reload()
 

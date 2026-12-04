@@ -14,6 +14,7 @@ import pytest
 from aTrain.utils import models, transcription
 from aTrain.utils.stop import stop_run
 from nicegui import app, helpers, run, ui
+from nicegui.app.app import State
 
 
 # Module level, so the worker process can unpickle them.
@@ -31,6 +32,12 @@ def _get_model(model, progress):
 
 def _slow_get_model(model, progress):
     time.sleep(60)
+
+
+@pytest.fixture(autouse=True)
+def started_app(monkeypatch):
+    """The handlers run only while the app is up; these tests do not start it."""
+    monkeypatch.setattr(app, "_state", State.STARTED)
 
 
 @pytest.fixture
@@ -74,14 +81,17 @@ async def _transcribe_once():
     await transcription.run_pipeline(transcription.UploadPayload(name="a.wav"))
 
 
-async def _shut_down_while_running(coro, monkeypatch) -> list:
-    """Shut down the way NiceGUI does: mark the app as stopping, cancel the
-    handler, then call run.tear_down(). Returns the workers still alive."""
+async def _shut_down_while_running(coro, monkeypatch, state: State) -> list:
+    """Shut down the way NiceGUI does: set the app state, cancel the handler,
+    then call run.tear_down(). Returns the workers still alive.
+
+    In native mode run.tear_down() follows only after app.stop() has finished,
+    so the handler can also see the app as stopped."""
     task = asyncio.create_task(coro)
     await asyncio.sleep(1)  # let the worker pick up the job
     workers = list(run.process_pool._processes.values())
     assert workers, "no worker started"
-    monkeypatch.setattr(type(app), "is_stopping", property(lambda self: True))
+    monkeypatch.setattr(app, "_state", state)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     run.tear_down()
@@ -151,25 +161,37 @@ async def test_download_after_stop_while_no_worker_runs(pools, monkeypatch, tmp_
     assert reloads == [True]
 
 
-async def test_shutdown_kills_the_running_transcription(pools, pipeline, monkeypatch):
+SHUTDOWN_STATES = [
+    pytest.param(State.STOPPING, id="stopping"),
+    pytest.param(State.STOPPED, id="stopped"),
+]
+
+
+@pytest.mark.parametrize("state", SHUTDOWN_STATES)
+async def test_shutdown_kills_the_running_transcription(pools, pipeline, monkeypatch, state):
     import aTrain_core.transcribe as core_transcribe
 
     monkeypatch.setattr(core_transcribe, "transcribe", _slow_transcribe)
-    alive = await _shut_down_while_running(_transcribe_once(), monkeypatch)
+    alive = await _shut_down_while_running(_transcribe_once(), monkeypatch, state)
     assert not alive, "the worker survived the shutdown"
+    # The worker still writes to the folder until tear_down(), so a quit leaves it.
+    assert pipeline == [], "the quit deleted the half-finished run"
 
 
-async def test_shutdown_kills_the_running_download(pools, monkeypatch, tmp_path):
+@pytest.mark.parametrize("state", SHUTDOWN_STATES)
+async def test_shutdown_kills_the_running_download(pools, monkeypatch, tmp_path, state):
+    removed = []
     monkeypatch.setattr(models, "MODELS_DIR", tmp_path)
     monkeypatch.setattr(models, "get_model", _slow_get_model)
     monkeypatch.setattr(models, "check_internet", lambda: None)
-    monkeypatch.setattr(models, "remove_model", lambda model: None)
+    monkeypatch.setattr(models, "remove_model", removed.append)
     monkeypatch.setattr(models, "dialog_download", lambda progress, model: None)
     monkeypatch.setattr(models, "close_dialog_download", lambda: None)
     monkeypatch.setattr(ui.navigate, "reload", lambda: None)
 
-    alive = await _shut_down_while_running(models.download_model("tiny"), monkeypatch)
+    alive = await _shut_down_while_running(models.download_model("tiny"), monkeypatch, state)
     assert not alive, "the worker survived the shutdown"
+    assert removed == [], "the quit deleted the partial model"
 
 
 def test_stop_buttons_use_stop_run():
