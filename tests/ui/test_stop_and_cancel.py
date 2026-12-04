@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from aTrain.utils import models, transcription
 from aTrain.utils.stop import stop_run
-from nicegui import helpers, run, ui
+from nicegui import app, helpers, run, ui
 
 
 # Module level, so the worker process can unpickle them.
@@ -27,6 +27,10 @@ def _slow_transcribe(settings):
 
 def _get_model(model, progress):
     return Path(model)
+
+
+def _slow_get_model(model, progress):
+    time.sleep(60)
 
 
 @pytest.fixture
@@ -68,6 +72,22 @@ def pipeline(monkeypatch):
 
 async def _transcribe_once():
     await transcription.run_pipeline(transcription.UploadPayload(name="a.wav"))
+
+
+async def _shut_down_while_running(coro, monkeypatch) -> list:
+    """Shut down the way NiceGUI does: mark the app as stopping, cancel the
+    handler, then call run.tear_down(). Returns the workers still alive."""
+    task = asyncio.create_task(coro)
+    await asyncio.sleep(1)  # let the worker pick up the job
+    workers = list(run.process_pool._processes.values())
+    assert workers, "no worker started"
+    monkeypatch.setattr(type(app), "is_stopping", property(lambda self: True))
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    run.tear_down()
+    for worker in workers:
+        worker.join(timeout=5)
+    return [worker for worker in workers if worker.is_alive()]
 
 
 async def test_io_bound_works_after_stop(pools):
@@ -129,6 +149,27 @@ async def test_download_after_stop_while_no_worker_runs(pools, monkeypatch, tmp_
     await models.download_model("tiny")
     assert await run.cpu_bound(_get_model, model="tiny", progress=None) == Path("tiny")
     assert reloads == [True]
+
+
+async def test_shutdown_kills_the_running_transcription(pools, pipeline, monkeypatch):
+    import aTrain_core.transcribe as core_transcribe
+
+    monkeypatch.setattr(core_transcribe, "transcribe", _slow_transcribe)
+    alive = await _shut_down_while_running(_transcribe_once(), monkeypatch)
+    assert not alive, "the worker survived the shutdown"
+
+
+async def test_shutdown_kills_the_running_download(pools, monkeypatch, tmp_path):
+    monkeypatch.setattr(models, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(models, "get_model", _slow_get_model)
+    monkeypatch.setattr(models, "check_internet", lambda: None)
+    monkeypatch.setattr(models, "remove_model", lambda model: None)
+    monkeypatch.setattr(models, "dialog_download", lambda progress, model: None)
+    monkeypatch.setattr(models, "close_dialog_download", lambda: None)
+    monkeypatch.setattr(ui.navigate, "reload", lambda: None)
+
+    alive = await _shut_down_while_running(models.download_model("tiny"), monkeypatch)
+    assert not alive, "the worker survived the shutdown"
 
 
 def test_stop_buttons_use_stop_run():

@@ -11,7 +11,7 @@ from aTrain_core.load_resources import get_model, load_model_config_file, remove
 from aTrain_core.settings import load_languages
 from aTrain_core.watchdog import watched_manager
 from huggingface_hub.utils import get_session
-from nicegui import run, ui
+from nicegui import app, run, ui
 from nicegui.run import SubprocessException
 from nicegui.run import setup as setup_process_pool
 
@@ -119,7 +119,10 @@ async def download_model(model: str):
         except (BrokenProcessPool, asyncio.CancelledError):
             if not existed:
                 remove_model(model)
-            setup_process_pool()
+            # On shutdown NiceGUI cancels this handler before run.tear_down(). A new
+            # pool here would hide the running worker from tear_down() and keep it alive.
+            if not app.is_stopping:
+                setup_process_pool()
             close_dialog_download()
             ui.navigate.reload()
 
