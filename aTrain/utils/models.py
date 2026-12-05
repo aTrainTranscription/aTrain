@@ -4,7 +4,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 from aTrain.components.dialogs.download import close_dialog_download, dialog_download
 from aTrain.components.dialogs.error import dialog_error
-from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS_DIR
+from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS, REQUIRED_MODELS_DIR, is_packaged_model
 from aTrain_core.integrity import find_missing_files
 from aTrain_core.load_resources import get_model, load_model_config_file, remove_model
 from aTrain_core.settings import load_languages
@@ -30,6 +30,14 @@ def read_downloaded_models() -> list:
         all_file_directories.sort(reverse=True)
 
         for directory_name in all_file_directories:
+            # The engine reads required models from the package when bundled.
+            # An older download must neither duplicate nor mask that copy.
+            if (
+                directory == MODELS_DIR
+                and directory_name in REQUIRED_MODELS
+                and is_packaged_model(directory_name)
+            ):
+                continue
             # A model counts as downloaded when find_missing_files() reports no
             # missing file for its manifest in models.json. The check also covers
             # files in subfolders (speaker-detection). get_model() runs the same
