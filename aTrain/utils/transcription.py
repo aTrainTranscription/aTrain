@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -102,11 +103,20 @@ async def run_pipeline(payload: UploadPayload):
                 cpu_threads=int(state.get("cpu_threads", 0)) or 0,
                 progress=progress,
             )
-            await run.cpu_bound(transcribe, settings=settings)
+            # transcribe() returns the file id. None means it never ran: a stop while
+            # no worker ran (e.g. during the upload) or the server shuts down. NiceGUI 4
+            # raises CancelledError instead. Both end in the stop branch below.
+            if await run.cpu_bound(transcribe, settings=settings) is None:
+                raise asyncio.CancelledError()
             close_dialog_process()
             dialog_finished(file_id)
 
-        except BrokenProcessPool:
+        except (BrokenProcessPool, asyncio.CancelledError):
+            # CancelledError is a BaseException, so the handlers below never see it.
+            # On quit NiceGUI cancels this handler and kills the worker afterwards in
+            # run.tear_down(). Leave the half-finished run and the pools to that.
+            if not app.is_started:
+                return
             if file_id is not None:
                 delete_transcription(file_id)
             setup_process_pool()
