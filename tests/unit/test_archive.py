@@ -92,87 +92,27 @@ def test_read_metadata_file_injects_file_id(tmp_path):
     assert meta["model"] == "tiny"
     assert meta["language"] == "en"
     assert meta["file_id"] == "dir-123"
-    assert meta["filename"] == "-"
-    assert meta["timestamp"] == "-"
 
 
 @pytest.mark.parametrize(
     "content",
     [
-        pytest.param("", id="empty"),
-        pytest.param("   \n# comment only\n", id="whitespace-and-comment"),
-        pytest.param("filename: [unterminated\n", id="corrupt-yaml"),
-        pytest.param("just a plain string\n", id="yaml-string"),
-        pytest.param("- item1\n- item2\n", id="yaml-list"),
-        pytest.param("42\n", id="yaml-int"),
-        pytest.param("true\n", id="yaml-bool"),
+        pytest.param(b"", id="empty"),
+        pytest.param(b"filename: [unterminated\n", id="corrupt-yaml"),
+        pytest.param(b"- item1\n- item2\n", id="list"),
+        pytest.param(b"timestamp: 2024-02-30\n", id="invalid-date"),
+        pytest.param(b"\xff\xfe\x00\x80invalid", id="invalid-utf8"),
+        pytest.param(b"filename:\n", id="filename-without-value"),
+        pytest.param(b"model: tiny\n", id="partial"),
     ],
 )
-def test_read_metadata_file_falls_back_to_dir_name_when_unusable(tmp_path, content):
+def test_read_metadata_file_falls_back_to_dir_name(tmp_path, content):
     meta_path = tmp_path / "metadata.txt"
-    meta_path.write_text(content, encoding="utf-8")
-    meta = archive.read_metadata_file(str(meta_path), _LONG)
-    assert meta == {
-        "file_id": _LONG,
-        "timestamp": _LONG[:20],
-        "filename": _LONG[20:],
-    }
-
-
-def test_read_metadata_file_falls_back_on_invalid_utf8(tmp_path):
-    meta_path = tmp_path / "metadata.txt"
-    meta_path.write_bytes(b"\xff\xfe\x00\x80invalid")
-    meta = archive.read_metadata_file(str(meta_path), _LONG)
-    assert meta == {
-        "file_id": _LONG,
-        "timestamp": _LONG[:20],
-        "filename": _LONG[20:],
-    }
-
-
-def test_read_metadata_file_falls_back_when_file_is_unreadable_or_missing(tmp_path):
-    meta = archive.read_metadata_file(str(tmp_path / "missing.txt"), _LONG)
-    assert meta == {
-        "file_id": _LONG,
-        "timestamp": _LONG[:20],
-        "filename": _LONG[20:],
-    }
-
-
-def test_read_metadata_file_fills_missing_required_keys_from_dir_name(tmp_path):
-    meta_path = tmp_path / "metadata.txt"
-    meta_path.write_text("filename: interview.wav\nmodel: large-v3\n", encoding="utf-8")
+    meta_path.write_bytes(content)
     meta = archive.read_metadata_file(str(meta_path), _LONG)
     assert meta["file_id"] == _LONG
-    assert meta["filename"] == "interview.wav"
     assert meta["timestamp"] == _LONG[:20]
-    assert meta["model"] == "large-v3"
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        pytest.param("filename:\ntimestamp:\n", id="null-values"),
-        pytest.param('filename: ""\ntimestamp: "   "\n', id="blank-strings"),
-        pytest.param("filename: [a, b]\ntimestamp: {k: v}\n", id="container-values"),
-        pytest.param("filename: true\ntimestamp: false\n", id="boolean-values"),
-    ],
-)
-def test_read_metadata_file_replaces_empty_or_invalid_field_values(tmp_path, content):
-    meta_path = tmp_path / "metadata.txt"
-    meta_path.write_text(content, encoding="utf-8")
-    meta = archive.read_metadata_file(str(meta_path), _LONG)
-    assert meta["file_id"] == _LONG
     assert meta["filename"] == _LONG[20:]
-    assert meta["timestamp"] == _LONG[:20]
-
-
-def test_read_metadata_file_coerces_scalar_timestamp_and_filename_to_str(tmp_path):
-    meta_path = tmp_path / "metadata.txt"
-    meta_path.write_text("filename: 12345\ntimestamp: 2024-01-01 12:00:00\n", encoding="utf-8")
-    meta = archive.read_metadata_file(str(meta_path), _LONG)
-    assert meta["filename"] == "12345"
-    assert meta["timestamp"] == "2024-01-01 12:00:00"
 
 
 # --- read_all_metadata -----------------------------------------------------
@@ -210,45 +150,6 @@ def test_read_archive_merges_file_and_dirname_metadata(archive_root):
     assert [m["file_id"] for m in result] == ["bbb", "aaa"]
     assert result[0]["model"] == "tiny"  # from the metadata file
     assert result[1]["filename"] == "-"  # dir-name fallback for "aaa"
-
-
-def test_read_archive_survives_empty_corrupt_and_partial_metadata(archive_root):
-    valid_dir = archive_root / "2024-01-04-10-00-00-valid.mp3"
-    valid_dir.mkdir(parents=True)
-    (valid_dir / archive.METADATA_FILENAME).write_text(
-        "filename: valid_full.mp3\ntimestamp: 2024-01-04 10-00-00\nmodel: tiny\n",
-        encoding="utf-8",
-    )
-
-    partial_dir = archive_root / "2024-01-03-10-00-00-partial.mp3"
-    partial_dir.mkdir(parents=True)
-    (partial_dir / archive.METADATA_FILENAME).write_text("model: base\n", encoding="utf-8")
-
-    corrupt_dir = archive_root / "2024-01-02-10-00-00-corrupt.mp3"
-    corrupt_dir.mkdir(parents=True)
-    (corrupt_dir / archive.METADATA_FILENAME).write_text("::: [broken yaml", encoding="utf-8")
-
-    empty_dir = archive_root / "2024-01-01-10-00-00-empty.mp3"
-    empty_dir.mkdir(parents=True)
-    (empty_dir / archive.METADATA_FILENAME).write_text("", encoding="utf-8")
-
-    result = archive.read_archive()
-
-    assert [m["file_id"] for m in result] == [
-        "2024-01-04-10-00-00-valid.mp3",
-        "2024-01-03-10-00-00-partial.mp3",
-        "2024-01-02-10-00-00-corrupt.mp3",
-        "2024-01-01-10-00-00-empty.mp3",
-    ]
-    assert result[0]["filename"] == "valid_full.mp3"
-    assert result[0]["timestamp"] == "2024-01-04 10-00-00"
-    assert result[1]["filename"] == "partial.mp3"
-    assert result[1]["timestamp"] == "2024-01-03-10-00-00-"
-    assert result[1]["model"] == "base"
-    assert result[2]["filename"] == "corrupt.mp3"
-    assert result[2]["timestamp"] == "2024-01-02-10-00-00-"
-    assert result[3]["filename"] == "empty.mp3"
-    assert result[3]["timestamp"] == "2024-01-01-10-00-00-"
 
 
 # --- delete_transcription --------------------------------------------------

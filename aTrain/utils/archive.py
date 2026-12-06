@@ -1,10 +1,8 @@
-import math
 import os
 import shutil
 import subprocess  # nosec B404 — used only with a static argv, never a shell
 import sys
 import zipfile
-from datetime import date
 from importlib.resources import files
 
 import yaml
@@ -32,7 +30,7 @@ def read_all_metadata(all_directories) -> list:
     all_metadata = []
     for directory in all_directories:
         metadata_file_path = os.path.join(TRANSCRIPT_DIR, directory, METADATA_FILENAME)
-        if os.path.isfile(metadata_file_path):
+        if os.path.exists(metadata_file_path):
             metadata = read_metadata_file(metadata_file_path, directory)
         else:
             metadata = read_metadata_from_dir_name(directory)
@@ -41,31 +39,17 @@ def read_all_metadata(all_directories) -> list:
 
 
 def read_metadata_file(metadata_file_path, directory) -> dict:
-    """A function that reads the content of a metadata file for a given transcription."""
-    fallback = read_metadata_from_dir_name(directory)
+    """Reads a transcription's metadata file; falls back to the folder name if it is unusable."""
+    metadata = read_metadata_from_dir_name(directory)
     try:
         with open(metadata_file_path, encoding="utf-8") as metadata_file:
             loaded = yaml.safe_load(metadata_file)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return fallback
-    if not isinstance(loaded, dict):
-        return fallback
-    metadata = {**fallback, **loaded, "file_id": directory}
-    for key in ("filename", "timestamp"):
-        metadata[key] = _coerce_metadata_text(loaded.get(key), fallback[key])
+    except (OSError, ValueError, yaml.YAMLError):
+        return metadata
+    if isinstance(loaded, dict):
+        metadata.update({k: v for k, v in loaded.items() if v is not None})
+        metadata["file_id"] = directory
     return metadata
-
-
-def _coerce_metadata_text(value, default: str) -> str:
-    if isinstance(value, str):
-        return value if value.strip() else default
-    if isinstance(value, bool):
-        return default
-    if isinstance(value, (int, date)):
-        return str(value)
-    if isinstance(value, float) and math.isfinite(value):
-        return str(value)
-    return default
 
 
 def read_metadata_from_dir_name(directory) -> dict:
