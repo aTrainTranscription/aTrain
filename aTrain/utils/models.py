@@ -5,6 +5,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 from aTrain.components.dialogs.download import close_dialog_download, dialog_download
 from aTrain.components.dialogs.error import dialog_error
+from aTrain.utils.keep_awake import keep_awake
 from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS, REQUIRED_MODELS_DIR, is_packaged_model
 from aTrain_core.integrity import find_missing_files
 from aTrain_core.load_resources import get_model, load_model_config_file, remove_model
@@ -111,7 +112,9 @@ async def download_model(model: str):
         try:
             check_internet()
             # See run_pipeline: None or CancelledError means get_model() never ran.
-            if await run.cpu_bound(get_model, model=model, progress=progress) is None:
+            with keep_awake():
+                result = await run.cpu_bound(get_model, model=model, progress=progress)
+            if result is None:
                 raise asyncio.CancelledError()
             close_dialog_download()
             ui.navigate.reload()
