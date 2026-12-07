@@ -97,6 +97,14 @@ async def test_archive_lists_seeded_transcriptions(user: User, archive_root):
     await user.should_see("recordingB")
 
 
+async def test_archive_renders_with_empty_metadata_file(user: User, archive_root):
+    _seed(archive_root, "2024-01-01-10-00-00-emptyMeta")
+    (archive_root / "2024-01-01-10-00-00-emptyMeta" / archive_utils.METADATA_FILENAME).touch()
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    await user.should_see("emptyMeta")
+
+
 # --- per-row delete (asks first) -------------------------------------------
 
 
