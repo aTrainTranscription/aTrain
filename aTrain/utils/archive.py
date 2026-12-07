@@ -39,9 +39,15 @@ def read_all_metadata(all_directories) -> list:
 
 
 def read_metadata_file(metadata_file_path, directory) -> dict:
-    """A function that reads the content of a metadata file for a given transcription."""
-    with open(metadata_file_path, encoding="utf-8") as metadata_file:
-        metadata: dict = yaml.safe_load(metadata_file)
+    """Reads a transcription's metadata file; falls back to the folder name if it is unusable."""
+    metadata = read_metadata_from_dir_name(directory)
+    try:
+        with open(metadata_file_path, encoding="utf-8") as metadata_file:
+            loaded = yaml.safe_load(metadata_file)
+    except (OSError, ValueError, yaml.YAMLError):
+        return metadata
+    if isinstance(loaded, dict):
+        metadata.update({k: v for k, v in loaded.items() if v is not None})
         metadata["file_id"] = directory
     return metadata
 

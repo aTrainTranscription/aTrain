@@ -1,6 +1,7 @@
 """Tests for aTrain_core.engine with fake models (no model download, no GPU)."""
 
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -146,6 +147,88 @@ def test_crisper_transcribe_with_model_logs_ignored_settings():
             progress={},
             log=log.append,
         )
+
+
+def test_faster_whisper_reports_progress_after_each_segment():
+    progress = {}
+    updates = []
+    segments = [SimpleNamespace(end=end) for end in (1.5, 4.0, 7.5)]
+
+    def tracked_segments():
+        for segment in segments:
+            yield segment
+            updates.append((progress["current"], progress["total"]))
+
+    result = engine.transcription_with_progress_bar(
+        tracked_segments(), SimpleNamespace(duration=10.0), progress
+    )
+
+    assert result == segments
+    assert progress["task"] == "Transcribe"
+    assert updates == [(1.5, 10.0), (4.0, 10.0), (7.5, 10.0)]
+
+
+def test_crisper_reports_progress_during_chunk_extraction():
+    from crisperwhisper.longform.base import LongformConfig, make_chunks
+
+    audio = np.zeros(70 * engine.SAMPLING_RATE, dtype=np.float32)
+    chunks = make_chunks(audio, LongformConfig())
+    assert len(chunks) == 3
+    progress = {}
+    updates = []
+
+    class FakeEngine:
+        def extract_features_with_mel(self, chunk):
+            updates.append((progress["current"], progress["total"]))
+            return chunk
+
+    fake_engine = FakeEngine()
+
+    def transcribe(input_audio, **kwargs):
+        assert input_audio is audio
+        for chunk in chunks:
+            assert fake_engine.extract_features_with_mel(chunk) is chunk
+        return SimpleNamespace(words=[], text="")
+
+    crisper_transformers.transcribe_with_model(
+        SimpleNamespace(_engine=fake_engine, transcribe=transcribe),
+        audio,
+        language="en",
+        initial_prompt=None,
+        temperature=None,
+        progress=progress,
+        log=lambda _: None,
+    )
+
+    assert updates == [(0, 3), (1, 3), (2, 3)]
+    assert progress == {"task": "Transcribe", "current": 3, "total": 3}
+
+
+def test_speaker_detection_progress_spans_segmentation_and_embeddings(monkeypatch):
+    class FakeProgressHook:
+        def __call__(self, *args):
+            pass
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyannote.audio.pipelines.utils.hook",
+        SimpleNamespace(ProgressHook=FakeProgressHook),
+    )
+    progress = {}
+    hook = engine._progress_hook(progress)
+    updates = []
+
+    for stage, total, completed in (
+        ("segmentation", 4, 1),
+        ("segmentation", 4, 4),
+        ("embeddings", 2, 1),
+        ("embeddings", 2, 2),
+    ):
+        hook(stage, None, total=total, completed=completed)
+        updates.append((progress["current"], progress["total"]))
+
+    assert progress["task"] == "Detect Speakers"
+    assert updates == [(1, 8), (4, 8), (6, 8), (8, 8)]
 
 
 @pytest.mark.parametrize(
