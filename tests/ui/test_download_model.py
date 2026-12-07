@@ -5,12 +5,14 @@ live in tests/ui. remove_model is faked because its default directory is the
 real models folder.
 """
 
+import asyncio
 import shutil
 from concurrent.futures.process import BrokenProcessPool
 
 import pytest
 from aTrain.utils import models
-from nicegui import run, ui
+from nicegui import app, run, ui
+from nicegui.app.app import State
 from nicegui.run import SubprocessException
 
 
@@ -19,6 +21,7 @@ def models_dir(tmp_path, monkeypatch):
     """Point MODELS_DIR at tmp_path and stub what download_model() touches besides
     the folder: the dialogs, the worker pool, the page reload and remove_model."""
     monkeypatch.setattr(models, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(app, "_state", State.STARTED)  # a download runs only while the app is up
     monkeypatch.setattr(
         models,
         "remove_model",
@@ -42,6 +45,14 @@ async def _stopped(func, *args, **kwargs):
     raise BrokenProcessPool()  # the dialog's "stop" button tears the pool down
 
 
+async def _cancelled(func, *args, **kwargs):
+    raise asyncio.CancelledError()  # NiceGUI 4 after a stop
+
+
+async def _not_run(func, *args, **kwargs):
+    return None  # NiceGUI 3 after a stop while no worker ran
+
+
 async def _failed(func, *args, **kwargs):
     raise SubprocessException(OSError, "connection reset", "")
 
@@ -51,6 +62,8 @@ async def _failed(func, *args, **kwargs):
     [
         pytest.param(_offline, _failed, id="offline"),  # fails before the worker runs
         pytest.param(_online, _stopped, id="stop"),
+        pytest.param(_online, _cancelled, id="cancelled"),
+        pytest.param(_online, _not_run, id="not-run"),
         pytest.param(_online, _failed, id="error"),
     ],
 )
@@ -69,7 +82,13 @@ async def test_failed_download_keeps_a_folder_that_was_there_before(
 
 
 @pytest.mark.parametrize(
-    "failure", [pytest.param(_stopped, id="stop"), pytest.param(_failed, id="error")]
+    "failure",
+    [
+        pytest.param(_stopped, id="stop"),
+        pytest.param(_cancelled, id="cancelled"),
+        pytest.param(_not_run, id="not-run"),
+        pytest.param(_failed, id="error"),
+    ],
 )
 async def test_failed_download_removes_the_folder_it_created(models_dir, monkeypatch, failure):
     async def partial_download(func, *args, model, **kwargs):

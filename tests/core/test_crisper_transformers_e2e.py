@@ -36,7 +36,7 @@ def model_path(tmp_path_factory):
         return load_resources.get_model("crisperwhisper-v2-large")
 
 
-def transcribe(model_path, monkeypatch, clip, seconds):
+def transcribe(model_path, monkeypatch, clip, seconds, *, expected_chunks):
     import torch
     from aTrain_core.backends import crisper_transformers
     from aTrain_core.settings import ComputeType, Device
@@ -44,12 +44,13 @@ def transcribe(model_path, monkeypatch, clip, seconds):
 
     # Observe the real encoder output: this catches an ineffective patch even
     # when words and timestamps still look correct.
-    encoder_calls = []
+    encoder_progress = []
+    progress = {}
     suppress = crisper_transformers._suppress_encoder_attentions
 
     def observe_encoder(module, args, output):
         assert output.attentions is None, "unused encoder self-attention was retained"
-        encoder_calls.append(True)
+        encoder_progress.append(progress["current"])
 
     def instrument(model):
         suppress(model)
@@ -66,14 +67,17 @@ def transcribe(model_path, monkeypatch, clip, seconds):
             language="en",
             initial_prompt=None,
             temperature=None,
-            progress={},
+            progress=progress,
             log=print,
         )["segments"]
     finally:
         torch.set_num_threads(previous_threads)
         gc.collect()
 
-    assert encoder_calls
+    assert progress["total"] == expected_chunks
+    assert encoder_progress == sorted(encoder_progress)
+    assert set(encoder_progress) == set(range(expected_chunks))
+    assert progress["current"] == expected_chunks
     assert segments
     previous_end = 0.0
     for segment in segments:
@@ -86,7 +90,7 @@ def transcribe(model_path, monkeypatch, clip, seconds):
 
 
 def test_short_clip_matches_the_word_timestamp_baseline(model_path, monkeypatch):
-    segments = transcribe(model_path, monkeypatch, "sample_short.mp3", 3.2)
+    segments = transcribe(model_path, monkeypatch, "sample_short.mp3", 3.2, expected_chunks=1)
 
     text = " ".join(segment["text"] for segment in segments)
     assert text.lower() == "this is a librivox recording."
@@ -98,7 +102,7 @@ def test_short_clip_matches_the_word_timestamp_baseline(model_path, monkeypatch)
 def test_long_form_excerpt_is_transcribed_to_the_end(model_path, monkeypatch):
     import jiwer
 
-    segments = transcribe(model_path, monkeypatch, "wer_lagarde.mp3", 45)
+    segments = transcribe(model_path, monkeypatch, "wer_lagarde.mp3", 45, expected_chunks=2)
 
     text = " ".join(segment["text"] for segment in segments)
     # The 45-second cut ends at this phrase in the existing human reference.
