@@ -263,3 +263,29 @@ def test_decode_reports_invalid_file(tmp_path):
     with pytest.raises(Exception, match="Check file & path"):
         engine.decode(tmp_path / "missing.mp3", log.append)
     assert log[0].startswith("File or path invalid")
+
+
+def test_faster_whisper_turns_off_onnxruntime_telemetry_before_each_run(monkeypatch):
+    # Any ETW session that enables ONNX Runtime's provider turns its telemetry
+    # back on, so turning it off once at load is not enough (#384).
+    events = []
+    monkeypatch.setattr("onnxruntime.disable_telemetry_events", lambda: events.append("off"))
+    fake_model = SimpleNamespace(
+        transcribe=lambda **kwargs: (
+            events.append("run") or (iter([]), SimpleNamespace(duration=1.0, language="de"))
+        )
+    )
+    transcriber = object.__new__(engine.FasterWhisperTranscriber)
+    transcriber._model, transcriber._model_type = fake_model, "regular"
+
+    for _ in range(2):
+        transcriber.transcribe(
+            "audio",
+            language="de",
+            initial_prompt=None,
+            temperature=None,
+            progress={},
+            log=lambda message: None,
+        )
+
+    assert events == ["off", "run", "off", "run"]

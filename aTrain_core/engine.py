@@ -75,6 +75,11 @@ class FasterWhisperTranscriber:
         )
 
     def transcribe(self, audio, *, language, initial_prompt, temperature, progress, log) -> dict:
+        import onnxruntime
+
+        # Any ETW session that enables ONNX Runtime's provider turns its telemetry
+        # back on (#384), so turn it off again before the VAD runs.
+        onnxruntime.disable_telemetry_events()
         log(f"Transcribing with {self._model_type} model.")
         segments, info = self._model.transcribe(
             audio=audio,
