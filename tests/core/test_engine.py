@@ -2,6 +2,7 @@
 
 import os
 import sys
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -260,6 +261,59 @@ def test_finalize_groups_cues(backend, join_raw):
 
 def test_decode_reports_invalid_file(tmp_path):
     log = []
-    with pytest.raises(Exception, match="Check file & path"):
+    with pytest.raises(Exception, match=r"^The file could not be read as audio\.") as error:
         engine.decode(tmp_path / "missing.mp3", log.append)
+    assert "spaces" not in str(error.value)
+    assert "underscores" not in str(error.value)
     assert log[0].startswith("File or path invalid")
+
+
+def test_decode_reports_empty_file(tmp_path):
+    empty = tmp_path / "empty.mp3"
+    empty.touch()
+    with pytest.raises(Exception, match=r"^The file could not be read as audio\."):
+        engine.decode(empty, lambda message: None)
+
+
+def test_decode_reports_video_without_audio_track(tmp_path):
+    import av
+
+    video = tmp_path / "silent.mp4"
+    with av.open(str(video), "w") as container:
+        stream = container.add_stream("mpeg4", rate=10)
+        stream.width = stream.height = 32
+        stream.pix_fmt = "yuv420p"
+        black = np.zeros((32, 32, 3), dtype=np.uint8)
+        for _ in range(10):
+            frame = av.VideoFrame.from_ndarray(black, format="rgb24")
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode())
+
+    log = []
+    with pytest.raises(Exception) as error:
+        engine.decode(video, log.append)
+    assert str(error.value) == "This file has no audio track."
+    assert log[0].startswith("File has no audio track")
+
+
+def _write_wav(path: Path, seconds: int) -> Path:
+    with wave.open(str(path), "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(engine.SAMPLING_RATE)
+        file.writeframes(b"\0\0" * engine.SAMPLING_RATE * seconds)
+    return path
+
+
+def test_decode_reports_audio_track_without_samples(tmp_path):
+    wav = _write_wav(tmp_path / "header-only.wav", seconds=0)
+    with pytest.raises(Exception) as error:
+        engine.decode(wav, lambda message: None)
+    assert str(error.value) == "This file has no audio track."
+
+
+def test_decode_returns_audio_and_duration(tmp_path):
+    wav = _write_wav(tmp_path / "silence.wav", seconds=2)
+    audio, duration = engine.decode(wav, lambda message: None)
+    assert len(audio) == 2 * engine.SAMPLING_RATE
+    assert duration == 2
