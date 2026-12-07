@@ -62,7 +62,7 @@ def start(
             from nicegui.error import error_content
             from nicegui.native import find_open_port
 
-            from aTrain.pages import about, archive, faq, models, transcribe  # noqa
+            from aTrain.pages import about, advanced, archive, faq, models, transcribe  # noqa
         from wakepy import keep
     except ImportError as e:
         log_unhandled_exception(e)
