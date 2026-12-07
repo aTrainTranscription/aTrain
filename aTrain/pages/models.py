@@ -1,3 +1,4 @@
+from aTrain.components.dialogs.delete import dialog_delete
 from aTrain.components.dialogs.license import dialog_crisperwhisper_license
 from aTrain.layouts.base import base_layout
 from aTrain.utils.models import download_model, read_model_metadata, remove_model
@@ -74,9 +75,10 @@ def page():
                                         btn_delete = ui.button("Delete", color="gray-100")
                                         btn_delete.props("no-caps size=0.7rem unelevated")
                                         btn_delete.on_click(
-                                            lambda m=model: (
-                                                remove_model(m["model"]),
-                                                ui.navigate.reload(),
+                                            lambda m=model: dialog_delete(
+                                                "Are you sure you want to delete the model "
+                                                f"{m.get('display_name', m['model'])} ({m['size']})?",
+                                                lambda: remove_model(m["model"]),
                                             )
                                         )
                                     else:

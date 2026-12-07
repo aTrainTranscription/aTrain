@@ -172,14 +172,36 @@ async def test_crisperwhisper_license_cancel_does_not_start_download(
     assert download_calls == []
 
 
-async def test_delete_button_invokes_remove_model(mocked_models, user: User):
-    _, remove_calls = mocked_models
+async def _click_delete(user: User):
     await user.open("/models")
     await user.should_see("Model Manager", retries=100)
     user.find(marker="model_group_all_others").click()
     # Exactly one row is downloaded → exactly one "Delete" button.
     user.find("Delete").click()
+    await user.should_see("Are you sure you want to delete")
+
+
+async def test_delete_button_asks_before_removing_the_model(mocked_models, user: User):
+    _, remove_calls = mocked_models
+    await _click_delete(user)
+    # The fake metadata has no display_name for large-v1, so the page uses the id.
+    question = user.find(kind=ui.label, content="Are you sure you want to delete").elements.pop()
+    assert "large-v1" in question.text
+    assert remove_calls == []
+
+
+async def test_delete_confirm_invokes_remove_model(mocked_models, user: User):
+    _, remove_calls = mocked_models
+    await _click_delete(user)
+    user.find("Confirm").click()
     assert remove_calls == ["large-v1"]
+
+
+async def test_delete_cancel_keeps_the_model(mocked_models, user: User):
+    _, remove_calls = mocked_models
+    await _click_delete(user)
+    user.find("Cancel").click()
+    assert remove_calls == []
 
 
 @pytest.fixture
