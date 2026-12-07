@@ -94,6 +94,27 @@ def test_read_metadata_file_injects_file_id(tmp_path):
     assert meta["file_id"] == "dir-123"
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"filename: [unterminated\n", id="corrupt-yaml"),
+        pytest.param(b"- item1\n- item2\n", id="list"),
+        pytest.param(b"timestamp: 2024-02-30\n", id="invalid-date"),
+        pytest.param(b"\xff\xfe\x00\x80invalid", id="invalid-utf8"),
+        pytest.param(b"filename:\n", id="filename-without-value"),
+        pytest.param(b"model: tiny\n", id="partial"),
+    ],
+)
+def test_read_metadata_file_falls_back_to_dir_name(tmp_path, content):
+    meta_path = tmp_path / "metadata.txt"
+    meta_path.write_bytes(content)
+    meta = archive.read_metadata_file(str(meta_path), _LONG)
+    assert meta["file_id"] == _LONG
+    assert meta["timestamp"] == _LONG[:20]
+    assert meta["filename"] == _LONG[20:]
+
+
 # --- read_all_metadata -----------------------------------------------------
 
 
