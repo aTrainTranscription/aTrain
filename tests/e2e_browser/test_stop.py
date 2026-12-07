@@ -26,7 +26,10 @@ def test_transcription_works_after_stop(
 
     _start(page, FIXTURES / "wer_lagarde.mp3")  # 15 min, still running when stopped
     expect(page.get_by_text("Task 2/2:")).to_be_visible(timeout=120_000)
-    page.get_by_role("button", name="stop").click()
+    # Stop reloads the page. A navigation started before that reload has
+    # finished is aborted (net::ERR_ABORTED), so wait for it.
+    with page.expect_navigation(timeout=30_000):
+        page.get_by_role("button", name="stop").click()
     expect(working).to_be_hidden(timeout=30_000)
     transcripts = atrain_user_dir / "transcriptions"
     assert not list(transcripts.glob("*")), "the stopped run left its folder"
