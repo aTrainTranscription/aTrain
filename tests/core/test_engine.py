@@ -289,9 +289,11 @@ def test_decode_reports_video_without_audio_track(tmp_path):
             container.mux(stream.encode(frame))
         container.mux(stream.encode())
 
+    log = []
     with pytest.raises(Exception) as error:
-        engine.decode(video, lambda message: None)
+        engine.decode(video, log.append)
     assert str(error.value) == "This file has no audio track."
+    assert log[0].startswith("File has no audio track")
 
 
 def _write_wav(path: Path, seconds: int) -> Path:

@@ -92,9 +92,10 @@ def test_download_model_reports_a_network_failure_as_no_connection(tmp_path, mon
 
     monkeypatch.setattr(load_resources, "snapshot_download", offline)
 
-    with pytest.raises(ConnectionError, match=r"^No connection to Hugging Face\.") as error:
+    with pytest.raises(ConnectionError, match=r"^No connection to Hugging Face") as error:
         load_resources.download_model(tmp_path, MODEL_INFO)
 
+    assert str(failure) in str(error.value)
     assert error.value.__cause__ is failure
 
 

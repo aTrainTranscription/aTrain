@@ -185,7 +185,7 @@ def decode(source: Path | BinaryIO, log: Log = print) -> tuple[np.ndarray, int]:
         )
     except IndexError as e:
         # PyAV fails with "tuple index out of range" when the file has no audio stream.
-        log(f"File or path invalid: {e}")
+        log(f"File has no audio track: {e}")
         raise Exception("This file has no audio track.") from e
     except Exception as e:
         log(f"File or path invalid: {e}")

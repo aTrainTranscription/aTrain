@@ -56,7 +56,7 @@ def download_model(model_path: Path, model_info: dict, progress: DictProxy | Non
         )
     except (httpx.TransportError, LocalEntryNotFoundError) as e:
         raise ConnectionError(
-            "No connection to Hugging Face. Check the internet connection and start the download again."
+            f"No connection to Hugging Face ({e}). Check the internet connection and start the download again."
         ) from e
     finally:
         file_download.http_get = original_http_get
