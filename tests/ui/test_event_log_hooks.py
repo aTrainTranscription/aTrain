@@ -5,7 +5,6 @@ these live in tests/ui. ui.run and the wake lock are stubs. log_event is replace
 by a recorder, except in the last test, which reads a real log file.
 """
 
-import contextlib
 import sys
 from logging.handlers import RotatingFileHandler
 from unittest.mock import Mock
@@ -16,7 +15,6 @@ import pytest
 from aTrain.version import __version__
 from aTrain_core import event_log
 from nicegui import app, run, ui
-from wakepy import keep
 
 
 def _recorder(recorded):
@@ -28,12 +26,11 @@ def _recorder(recorded):
 
 @pytest.fixture
 def no_server(monkeypatch):
-    """`aTrain start` without a server or a wake lock."""
+    """`aTrain start` without a server."""
     # The host check adds a middleware to the global app. The stub keeps it out of
     # the other tests.
     monkeypatch.setattr(atrain_cli, "restrict_to_loopback_hosts", Mock())
     monkeypatch.setattr(ui, "run", Mock())
-    monkeypatch.setattr(keep, "running", contextlib.nullcontext)
     # start() sets the pool's start method; keep that from leaking into other tests.
     monkeypatch.setattr(run, "process_pool_start_method", run.process_pool_start_method)
 
@@ -130,7 +127,7 @@ def test_a_failed_port_search_is_logged(cli_events, monkeypatch):
 
 def test_a_missing_package_is_logged(cli_events, monkeypatch):
     """The log is set up before the imports, so a build that lacks a package shows it."""
-    monkeypatch.setitem(sys.modules, "wakepy", None)
+    monkeypatch.setitem(sys.modules, "nicegui.native", None)
 
     with pytest.raises(SystemExit, match="GUI extras missing"):
         _start()

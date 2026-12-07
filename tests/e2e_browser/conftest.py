@@ -42,8 +42,7 @@ def atrain_user_dir(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="session")
 def atrain_server(tmp_path_factory, atrain_user_dir: Path) -> Generator[str, None, None]:
-    # WAKEPY_FAKE_SUCCESS mirrors tests/ui/test_boot_serve.py - wakepy has no
-    # backend on headless CI and raises without it.
+    # A job takes wakepy's lock; headless CI has no backend, so fake success instead of a failed-activation warning.
     env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1", "ATRAIN_USER_DIR": str(atrain_user_dir)}
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path_factory.mktemp("state"))

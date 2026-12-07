@@ -10,6 +10,7 @@ from aTrain.components.dialogs.error import dialog_error
 from aTrain.components.dialogs.finished import dialog_finished
 from aTrain.components.dialogs.process import close_dialog_process, dialog_process
 from aTrain.utils.archive import delete_transcription
+from aTrain.utils.keep_awake import keep_awake
 from aTrain_core.settings import ComputeType, Device, Settings, check_inputs_transcribe
 from aTrain_core.watchdog import watched_manager
 from nicegui import app, events, run, ui
@@ -106,7 +107,9 @@ async def run_pipeline(payload: UploadPayload):
             # transcribe() returns the file id. None means it never ran: a stop while
             # no worker ran (e.g. during the upload) or the server shuts down. NiceGUI 4
             # raises CancelledError instead. Both end in the stop branch below.
-            if await run.cpu_bound(transcribe, settings=settings) is None:
+            with keep_awake():
+                result = await run.cpu_bound(transcribe, settings=settings)
+            if result is None:
                 raise asyncio.CancelledError()
             close_dialog_process()
             dialog_finished(file_id)

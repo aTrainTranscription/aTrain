@@ -22,10 +22,7 @@ BOOT_TIMEOUT_S = 90  # generous; the server comes up in ~5-7 s locally
 
 
 def test_app_boots_and_serves(tmp_path):
-    # `aTrain start` wraps the server in wakepy's `keep.running()`, which raises
-    # on headless CI with no wakelock backend. WAKEPY_FAKE_SUCCESS is wakepy's
-    # documented escape hatch for exactly this (CI / no D-Bus).
-    env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1"}
+    env = dict(os.environ)
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path)
     # The subprocess must not look like it runs inside pytest: nicegui>=3's
