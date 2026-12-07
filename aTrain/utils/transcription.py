@@ -1,7 +1,7 @@
+import asyncio
 import traceback
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
-from multiprocessing import Manager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TypedDict, cast
@@ -10,7 +10,9 @@ from aTrain.components.dialogs.error import dialog_error
 from aTrain.components.dialogs.finished import dialog_finished
 from aTrain.components.dialogs.process import close_dialog_process, dialog_process
 from aTrain.utils.archive import delete_transcription
+from aTrain.utils.keep_awake import keep_awake
 from aTrain_core.settings import ComputeType, Device, Settings, check_inputs_transcribe
+from aTrain_core.watchdog import watched_manager
 from nicegui import app, events, run, ui
 from nicegui.run import SubprocessException
 from nicegui.run import setup as setup_process_pool
@@ -70,7 +72,7 @@ async def run_pipeline(payload: UploadPayload):
     from aTrain_core.transcribe import prepare_transcription, transcribe
 
     file_id: str | None = None
-    with Manager() as manager, TemporaryDirectory() as tmp_dir:
+    with watched_manager() as manager, TemporaryDirectory() as tmp_dir:
         progress = manager.dict({"task": "Prepare", "current": 0, "total": 999999})
         dialog_process(progress)
         # Snapshot rather than read live: the page re-renders while the upload is
@@ -102,11 +104,22 @@ async def run_pipeline(payload: UploadPayload):
                 cpu_threads=int(state.get("cpu_threads", 0)) or 0,
                 progress=progress,
             )
-            await run.cpu_bound(transcribe, settings=settings)
+            # transcribe() returns the file id. None means it never ran: a stop while
+            # no worker ran (e.g. during the upload) or the server shuts down. NiceGUI 4
+            # raises CancelledError instead. Both end in the stop branch below.
+            with keep_awake():
+                result = await run.cpu_bound(transcribe, settings=settings)
+            if result is None:
+                raise asyncio.CancelledError()
             close_dialog_process()
             dialog_finished(file_id)
 
-        except BrokenProcessPool:
+        except (BrokenProcessPool, asyncio.CancelledError):
+            # CancelledError is a BaseException, so the handlers below never see it.
+            # On quit NiceGUI cancels this handler and kills the worker afterwards in
+            # run.tear_down(). Leave the half-finished run and the pools to that.
+            if not app.is_started:
+                return
             if file_id is not None:
                 delete_transcription(file_id)
             setup_process_pool()

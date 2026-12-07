@@ -8,6 +8,7 @@ dir. Torch- and NiceGUI-free, so they run in the lightweight `unit` CI job.
 import importlib
 import importlib.resources
 import multiprocessing
+import os
 from pathlib import Path
 
 import aTrain_core.globals
@@ -119,3 +120,16 @@ def test_slim_build_reports_nothing_as_packaged(dirs):
     # in REQUIRED_MODELS_DIR too. Testing existence there without comparing the
     # dirs would call it packaged and hide it from the model manager again.
     assert not aTrain_core.globals.is_packaged_model("large-v3-turbo")
+
+
+def test_telemetry_stays_off_even_if_the_environment_turns_it_on(monkeypatch):
+    """aTrain is offline by design, so an inherited opt-in must not win."""
+    monkeypatch.setenv("PYANNOTE_METRICS_ENABLED", "true")
+    monkeypatch.setenv("ORT_DISABLE_TELEMETRY", "0")
+    try:
+        importlib.reload(aTrain_core.globals)
+        assert os.environ["PYANNOTE_METRICS_ENABLED"] == "false"
+        assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(aTrain_core.globals)

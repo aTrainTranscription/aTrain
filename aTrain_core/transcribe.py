@@ -4,7 +4,7 @@ import warnings
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
-from multiprocessing.managers import DictProxy, SyncManager
+from multiprocessing.managers import DictProxy
 from pathlib import Path
 
 import numpy as np
@@ -35,7 +35,7 @@ from aTrain_core.outputs import (
     write_logfile,
 )
 from aTrain_core.settings import Device, ModelKey, Settings
-from aTrain_core.watchdog import start_parent_watchdog
+from aTrain_core.watchdog import start_parent_watchdog, watched_manager
 
 
 def prepare_transcription(file: Path) -> tuple[Path, str, str]:
@@ -48,9 +48,12 @@ def prepare_transcription(file: Path) -> tuple[Path, str, str]:
     return file, file_id, timestamp
 
 
-def transcribe(settings: Settings):
-    """Transcribes audio file with specified parameters."""
+def transcribe(settings: Settings) -> str:
+    """Transcribes audio file with specified parameters and returns its file id."""
 
+    # The app runs this in a NiceGUI pool worker, which outlives a force-quit app
+    # without a watchdog of its own (#395).
+    start_parent_watchdog()
     backend = engine.backend_of(settings.model)
     write_logfile("Directory created", settings.file_id)
     audio_array, audio_duration = load_audio(settings)
@@ -66,6 +69,7 @@ def transcribe(settings: Settings):
     if settings.speaker_detection and transcript:
         transcript = run_speaker_detection(settings, audio_duration, audio_array, transcript)
     write_final_outputs(settings, transcript, audio_duration=audio_duration, backend=backend)
+    return settings.file_id
 
 
 def load_audio(settings: Settings) -> tuple[np.ndarray, int]:
@@ -109,9 +113,7 @@ def run_in_process(target: Callable, **kwargs):
     The child is spawned, never forked: a forked child cannot initialise CUDA once the
     parent has touched it, e.g. through torch.cuda.is_available() in check_device()."""
     context = multiprocessing.get_context("spawn")
-    manager = SyncManager(ctx=context)
-    manager.start(start_parent_watchdog)  # context.Manager() takes no initializer
-    with manager:
+    with watched_manager(context) as manager:
         returnDict = manager.dict()
         p = context.Process(
             target=_run_and_report,

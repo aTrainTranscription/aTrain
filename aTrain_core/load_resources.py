@@ -6,11 +6,14 @@ from importlib.resources import files
 from multiprocessing.managers import DictProxy
 from pathlib import Path
 
+import httpx
 from huggingface_hub import file_download, snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 from tqdm.auto import tqdm
 
 from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS, REQUIRED_MODELS_DIR
 from aTrain_core.integrity import ModelIntegrityError, find_missing_files, verify_model
+from aTrain_core.watchdog import start_parent_watchdog
 
 
 class custom_tqdm(tqdm):
@@ -51,6 +54,10 @@ def download_model(model_path: Path, model_info: dict, progress: DictProxy | Non
             local_dir=model_path,
             max_workers=1,
         )
+    except (httpx.TransportError, LocalEntryNotFoundError) as e:
+        raise ConnectionError(
+            f"No connection to Hugging Face ({e}). Check the internet connection and start the download again."
+        ) from e
     finally:
         file_download.http_get = original_http_get
         file_download.xet_get = original_xet_get
@@ -58,6 +65,8 @@ def download_model(model_path: Path, model_info: dict, progress: DictProxy | Non
 
 def get_model(model: str, progress: DictProxy | None = None) -> Path:
     """Loads a specific model, downloading and verifying it if necessary."""
+    # The app runs this in a NiceGUI pool worker: stop the download if the app is killed.
+    start_parent_watchdog()
     models_config = load_model_config_file()
     model_info = models_config[model]
     models_dir = REQUIRED_MODELS_DIR if model in REQUIRED_MODELS else MODELS_DIR
