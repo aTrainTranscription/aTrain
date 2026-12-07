@@ -1,12 +1,14 @@
 """Fixtures for real-browser e2e tests driven by Playwright.
 
-`atrain_server` starts `aTrain start --no-native` as a subprocess for the whole
-test session, polls until it serves HTTP 200 on http://127.0.0.1:8080, and
-yields that URL. Terminated on teardown.
+`atrain_server` starts `aTrain start --no-native --no-show` as a subprocess
+for the whole test session, polls until it serves HTTP 200 on
+http://127.0.0.1:8080, and yields that URL. Terminated on teardown.
 
 Individual tests receive Playwright's own `page` / `browser` fixtures from
 pytest-playwright and drive real Chromium against the running server.
 `test_host_check.py` only uses the server and sends plain HTTP requests.
+`atrain_user_dir` is the server's ATRAIN_USER_DIR, a temp dir with the tiny
+model, so tests can transcribe and read the transcripts.
 
 Kept in its own directory so `tests/ui/conftest.py`'s
 `pytest_plugins = ["nicegui.testing.user_plugin"]` does not apply here - the
@@ -20,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 
@@ -28,9 +31,19 @@ BOOT_TIMEOUT_S = 90
 
 
 @pytest.fixture(scope="session")
-def atrain_server(tmp_path_factory) -> Generator[str, None, None]:
+def atrain_user_dir(tmp_path_factory) -> Path:
+    user_dir = tmp_path_factory.mktemp("atrain")
+    # Load the model before the server starts: a model that appears while the
+    # server runs breaks every later page load with a RecursionError.
+    env = {**os.environ, "ATRAIN_USER_DIR": str(user_dir)}
+    subprocess.run(["aTrain_core", "load", "tiny"], env=env, check=True, timeout=600)
+    return user_dir
+
+
+@pytest.fixture(scope="session")
+def atrain_server(tmp_path_factory, atrain_user_dir: Path) -> Generator[str, None, None]:
     # A job takes wakepy's lock; headless CI has no backend, so fake success instead of a failed-activation warning.
-    env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1"}
+    env = {**os.environ, "WAKEPY_FAKE_SUCCESS": "1", "ATRAIN_USER_DIR": str(atrain_user_dir)}
     # platformdirs puts the event log here on Linux, not in the real state folder.
     env["XDG_STATE_HOME"] = str(tmp_path_factory.mktemp("state"))
     # The subprocess must not look like it runs inside pytest: nicegui>=3's
@@ -38,7 +51,7 @@ def atrain_server(tmp_path_factory) -> Generator[str, None, None]:
     env.pop("PYTEST_CURRENT_TEST", None)
     # Without --host, aTrain binds to 127.0.0.1, so the host check (#300) is on.
     proc = subprocess.Popen(
-        ["aTrain", "start", "--no-native"],
+        ["aTrain", "start", "--no-native", "--no-show"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

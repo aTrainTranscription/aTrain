@@ -71,7 +71,8 @@ async def _failed(func, *args, **kwargs):
 
 
 async def _fine(func, *args, **kwargs):
-    return None
+    # None would mean the worker never ran (a stop), so return what a finished job returns.
+    return "file-id"
 
 
 @pytest.fixture

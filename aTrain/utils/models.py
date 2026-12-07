@@ -1,17 +1,18 @@
+import asyncio
 import os
 import traceback
 from concurrent.futures.process import BrokenProcessPool
-from multiprocessing import Manager
 
 from aTrain.components.dialogs.download import close_dialog_download, dialog_download
 from aTrain.components.dialogs.error import dialog_error
 from aTrain.utils.keep_awake import keep_awake
-from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS_DIR
+from aTrain_core.globals import MODELS_DIR, REQUIRED_MODELS, REQUIRED_MODELS_DIR, is_packaged_model
 from aTrain_core.integrity import find_missing_files
 from aTrain_core.load_resources import get_model, load_model_config_file, remove_model
 from aTrain_core.settings import load_languages
+from aTrain_core.watchdog import watched_manager
 from huggingface_hub.utils import get_session
-from nicegui import run, ui
+from nicegui import app, run, ui
 from nicegui.run import SubprocessException
 from nicegui.run import setup as setup_process_pool
 
@@ -31,6 +32,14 @@ def read_downloaded_models() -> list:
         all_file_directories.sort(reverse=True)
 
         for directory_name in all_file_directories:
+            # The engine reads required models from the package when bundled.
+            # An older download must neither duplicate nor mask that copy.
+            if (
+                directory == MODELS_DIR
+                and directory_name in REQUIRED_MODELS
+                and is_packaged_model(directory_name)
+            ):
+                continue
             # A model counts as downloaded when find_missing_files() reports no
             # missing file for its manifest in models.json. The check also covers
             # files in subfolders (speaker-detection). get_model() runs the same
@@ -97,17 +106,23 @@ async def download_model(model: str):
     # was there before, such as a model copied by hand (#334). get_model() itself
     # discards a folder that fails its checksums after a download.
     existed = (MODELS_DIR / model).exists()
-    with Manager() as manager:
+    with watched_manager() as manager:
         progress = manager.dict({"current": 0, "total": 999999})
         dialog_download(progress, model)
         try:
             check_internet()
+            # See run_pipeline: None or CancelledError means get_model() never ran.
             with keep_awake():
-                await run.cpu_bound(get_model, model=model, progress=progress)
+                result = await run.cpu_bound(get_model, model=model, progress=progress)
+            if result is None:
+                raise asyncio.CancelledError()
             close_dialog_download()
             ui.navigate.reload()
 
-        except BrokenProcessPool:
+        except (BrokenProcessPool, asyncio.CancelledError):
+            # See run_pipeline: on quit, run.tear_down() kills the worker after this.
+            if not app.is_started:
+                return
             if not existed:
                 remove_model(model)
             setup_process_pool()
