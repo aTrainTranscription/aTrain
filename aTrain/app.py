@@ -63,7 +63,6 @@ def start(
             from nicegui.native import find_open_port
 
             from aTrain.pages import about, archive, faq, models, transcribe  # noqa
-        from wakepy import keep
     except ImportError as e:
         log_unhandled_exception(e)
         sys.exit(
@@ -122,11 +121,7 @@ def start(
             port=port,
             allow_any_host=allow_any_host,
         )
-        if FLATPAK:
-            ui_run(native, show, host, port)
-        else:
-            with keep.running():
-                ui_run(native, show, host, port)
+        ui_run(native, show, host, port)
     except SystemExit as error:
         # uvicorn and NiceGUI end a failed start, a taken port for example, with
         # sys.exit(1). The reason goes only to stderr.
