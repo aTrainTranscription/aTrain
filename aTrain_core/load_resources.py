@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import shutil
@@ -100,7 +101,10 @@ def get_model(model: str, progress: DictProxy | None = None) -> Path:
 def _remove_incomplete_files(model_path: Path) -> None:
     """Delete the partial files the Hub keeps in `.cache` for a download that was quit midway."""
     for partial_file in (model_path / ".cache").rglob("*.incomplete"):
-        partial_file.unlink()
+        # Only leftovers: a file still held open (Windows) or already gone
+        # (a parallel download) must not fail a download that succeeded.
+        with contextlib.suppress(OSError):
+            partial_file.unlink()
 
 
 def _integrity_message(model: str, model_path: Path, problems: list[str]) -> str:

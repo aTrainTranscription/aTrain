@@ -8,6 +8,7 @@ the module attribute being restored, with `snapshot_download` stubbed out.
 """
 
 import inspect
+from pathlib import Path
 from unittest.mock import create_autospec
 
 import httpx
@@ -157,3 +158,17 @@ def test_get_model_removes_an_incomplete_file_of_an_earlier_interrupted_download
     load_resources.get_model("fake")
 
     assert not stale.exists()
+
+
+def test_get_model_succeeds_when_a_partial_file_cannot_be_deleted(fake_hub, monkeypatch):
+    """A partial file held open (Windows) or removed by a parallel download must not fail it."""
+    unlink = Path.unlink
+
+    def locked(path, *args, **kwargs):
+        if path.suffix == ".incomplete":
+            raise PermissionError(f"file is in use: {path}")
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+
+    assert load_resources.get_model("fake") == fake_hub
