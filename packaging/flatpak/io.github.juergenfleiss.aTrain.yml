@@ -11,9 +11,8 @@ finish-args:
   - --share=ipc
   # Optional model downloads from Hugging Face; transcription itself is offline.
   - --share=network
-  # aTrain stores transcriptions in ~/Documents/aTrain. Without :create, a missing
-  # ~/Documents is not mounted and transcriptions end up in the discarded sandbox.
-  - --filesystem=xdg-documents:create
+  # aTrain stores transcriptions in ~/Documents/aTrain.
+  - --filesystem=xdg-documents
 modules:
   # Generated from uv.lock by .github/scripts/prepare-flatpak.py.
   - atrain_python_dependencies.json
