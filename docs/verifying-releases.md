@@ -25,9 +25,13 @@ Windows and macOS upload to the same unpublished Zenodo draft. The Windows
 upload passes its draft ID to the macOS job, including on the first release
 before `ZENODO_CONCEPT_ID` is configured. The macOS upload checks that the
 draft is still unpublished and matches the release version, keeps the Windows
-files, and replaces only its own files on retry. Tag runs are serialized, so
-two releases never write to the same draft. Publish the draft in Zenodo only
-after both platform uploads have succeeded.
+files, and replaces only its own files on retry. Publish the draft in Zenodo
+only after both platform uploads have succeeded, and publish or discard it
+before tagging the next release: a later release reuses an unpublished draft
+and replaces its files. Tag runs are serialized so that two releases never
+upload at the same time. GitHub keeps only one waiting run, so push one tag at
+a time; if a tag run is cancelled while waiting, start the Release workflow
+again on that tag.
 
 The `aTrain-macos-<version>` workflow artifact contains the same three macOS
 files.
