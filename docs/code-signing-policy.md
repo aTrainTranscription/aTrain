@@ -20,12 +20,14 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 Signing runs in the release workflow (`.github/workflows/release.yml`) on a
 tagged commit. Every Windows signing request is approved manually by an
 approver before the certificate is applied. macOS signing runs in the same
-workflow without a manual approval. It uses the repository secrets
-`MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD` and
+workflow after an approval in the `macos-signing` environment. It uses that
+environment's secrets `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD` and
 `MACOS_SIGNING_IDENTITY` (certificate) and `APPLE_API_KEY_P8`,
 `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` (App Store Connect API key, role
-Developer, for notarization), which only repository admins can change. The
-certificate expires after five years and the API key can be revoked; either
+Developer, for notarization), which only repository admins can change. Both
+`MACOS_CERTIFICATE_P12` and `APPLE_API_KEY_P8` hold the file base64-encoded,
+e.g. `base64 -i AuthKey_<KEY_ID>.p8 | pbcopy` on macOS. The
+certificate expires on 2027-11-21 and the API key can be revoked; either
 shows up as a failing signing step in the release workflow. If they leak,
 revoke both at Apple.
 

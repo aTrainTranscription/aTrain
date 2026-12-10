@@ -401,9 +401,12 @@ jobs:
     name: Build macOS DMG (Apple silicon)
     # macos-15 is arm64; macos-latest moves to a new macOS over time.
     runs-on: macos-15
-    # Notarization uploads the app and the DMG (about 400 MB each) and can
-    # take up to an hour on Apple's side.
-    timeout-minutes: 90
+    # The Apple secrets reach the job only after an approval in this
+    # environment. Forks get an unprotected environment and the ad-hoc build.
+    environment: macos-signing
+    # Notarization uploads the app and the DMG (about 400 MB each), one after
+    # the other, and each can take up to an hour on Apple's side.
+    timeout-minutes: 150
     outputs:
       version: ${{ steps.version.outputs.version }}
       # Set only after signing, notarization and verification succeed. The
@@ -590,11 +593,12 @@ jobs:
             exit 1
           fi
           while IFS= read -r f; do
-            if codesign -dv "$f" 2>&1 | grep -q 'Signature=adhoc'; then echo "$f"; fi
-          done < macho-files.txt > adhoc.txt
-          if [[ -s adhoc.txt ]]; then
-            echo "::error::Files still signed ad hoc:"
-            cat adhoc.txt
+            sig="$(codesign -dv "$f" 2>&1 || true)"
+            grep -qx 'TeamIdentifier=ZC3J2Z2Q96' <<< "$sig" || echo "$f"
+          done < macho-files.txt > unsigned.txt
+          if [[ -s unsigned.txt ]]; then
+            echo "::error::Files not signed with Team ID ZC3J2Z2Q96:"
+            cat unsigned.txt
             exit 1
           fi
 
