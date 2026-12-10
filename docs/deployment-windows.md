@@ -19,6 +19,12 @@ bundled build.
 - Write access to `%USERPROFILE%\Documents\aTrain\` or to the path set via the
 `ATRAIN_USER_DIR` environment variable. With folder redirection the models
 land on the network share; plan for several GB per user.
+- A data folder that no cloud service syncs. With OneDrive's Known Folder
+Move (backup of Documents), `Documents\aTrain` lies in OneDrive and
+OneDrive uploads the transcripts. aTrain then warns at each start, until
+the user chooses "Do not warn again". To keep transcripts on the device,
+exclude the folder from sync or set `ATRAIN_USER_DIR` to a path outside
+OneDrive.
 
 aTrain ships as an **MSIX** package, which affects how it is managed:
 
