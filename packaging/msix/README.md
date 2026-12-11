@@ -14,6 +14,12 @@ with `makeappx.exe`.
   signing fails (#211). Builds that skip signing get the placeholder
   `CN=aTrain unsigned build`; an unsigned MSIX does not install by
   double-click on Windows.
+- Builds that are not signed (every run except tags with SignPath) add
+  Microsoft's
+  [unsigned-package marker](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package)
+  `OID.2.25.311729368913984317654407730594956997722=1` to `Publisher`.
+  Install them on Windows 11 from an administrator PowerShell with
+  `Add-AppxPackage -Path aTrain-<version>.msix -AllowUnsigned`.
 - MSIX is packed with `makeappx.exe pack /d dist/aTrain /p aTrain-<version>.msix`.
 - If distributing via MS Store, the identity (`Name`, `Publisher`) must
   match what's registered in Microsoft Partner Center.
