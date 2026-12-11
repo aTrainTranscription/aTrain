@@ -138,3 +138,88 @@ async def test_model_select_change_writes_storage_and_refreshes_language(user: U
     # `base` is also multilingual → update_language_options seeds the first
     # key for the new model, which is "auto-detect".
     assert app.storage.general["language"] == "auto-detect"
+
+
+# --- multi-client / reload stability when models appear or disappear (#410) -
+
+
+@pytest.fixture
+def dynamic_models(monkeypatch):
+    """Mutable model list so a test can add or remove models between page loads."""
+    available: list[str] = []
+    monkeypatch.setattr(model_component, "read_transcription_models", lambda: list(available))
+    return available
+
+
+async def test_model_added_while_running_survives_reloads(dynamic_models, create_user):
+    first = create_user()
+    await first.open("/")
+    await first.should_see("Select Model", retries=100)
+    assert app.storage.general["model"] is None
+    assert app.storage.general["language"] is None
+
+    # Simulate an external `aTrain_core load tiny` while the first client is still alive.
+    dynamic_models.append("tiny")
+
+    second = create_user()
+    await second.open("/")
+    await second.should_see("Select Language", retries=100)
+    assert app.storage.general["model"] == "tiny"
+    assert app.storage.general["language"] == "auto-detect"
+    assert next(iter(second.find(marker="select_model").elements)).value == "tiny"
+    assert next(iter(second.find(marker="select_language").elements)).value == "auto-detect"
+
+    # A second reload while the stale client is still alive used to trigger RecursionError.
+    third = create_user()
+    await third.open("/")
+    await third.should_see("Select Language", retries=100)
+    assert app.storage.general["model"] == "tiny"
+    assert app.storage.general["language"] == "auto-detect"
+
+
+async def test_language_selection_does_not_loop_across_clients_with_different_models(
+    dynamic_models, create_user
+):
+    dynamic_models.append("faster-distil-english")
+    first = create_user()
+    await first.open("/")
+    await first.should_see("Select Language", retries=100)
+    assert app.storage.general["model"] == "faster-distil-english"
+    assert app.storage.general["language"] == "en"
+
+    dynamic_models.append("large-swedish")
+    second = create_user()
+    await second.open("/")
+    await second.should_see("Select Language", retries=100)
+    model_select = next(iter(second.find(marker="select_model").elements))
+    model_select.set_value("large-swedish")
+    assert app.storage.general["model"] == "large-swedish"
+    assert app.storage.general["language"] == "sv"
+
+    third = create_user()
+    await third.open("/")
+    await third.should_see("Select Language", retries=100)
+    assert app.storage.general["model"] == "large-swedish"
+    assert app.storage.general["language"] == "sv"
+
+
+async def test_model_removed_and_replaced_across_reloads(dynamic_models, create_user):
+    dynamic_models.append("tiny")
+    first = create_user()
+    await first.open("/")
+    await first.should_see("Select Language", retries=100)
+    assert app.storage.general["model"] == "tiny"
+
+    dynamic_models.clear()
+    second = create_user()
+    await second.open("/")
+    await second.should_see("Select Model", retries=100)
+    assert app.storage.general["model"] is None
+    assert app.storage.general["language"] is None
+
+    dynamic_models.append("base")
+    third = create_user()
+    await third.open("/")
+    await third.should_see("Select Language", retries=100)
+    assert app.storage.general["model"] == "base"
+    assert app.storage.general["language"] == "auto-detect"
