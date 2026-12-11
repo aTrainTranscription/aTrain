@@ -6,9 +6,13 @@ def input_language():
     with ui.column().classes("gap-2"):
         ui.label("Select Language").classes("font-bold text-dark text-md")
         ui.separator()
-        with ui.select(options=get_language_options()) as select:
+        options = get_language_options()
+        state = app.storage.general
+        with ui.select(options=options, value=state.get("language")) as select:
             select.classes("w-full").props("filled bg-color=gray-100 color=dark")
-            select.mark("select_language").bind_value(app.storage.general, "language")
+            # One-way binding avoids older clients with different language sets
+            # resetting shared storage to None (#410).
+            select.mark("select_language").bind_value_to(state, "language")
 
 
 def get_language_options() -> dict:
