@@ -167,6 +167,8 @@ jobs:
           # match exactly (#211). Read from a variable rather than the shell
           # substitution below so a name containing quotes cannot break it.
           PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+          # The condition of the signing step below, as true/false.
+          SIGNED: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_POLICY_SLUG != '' && vars.SIGNPATH_PUBLISHER != '' }}
         run: |
           version="${{ steps.version.outputs.version }}"
           staging="msix-staging"
@@ -181,11 +183,11 @@ jobs:
           normalized="$(echo "$version" | sed 's/-.*//' | awk -F. '{ while (NF<3) { $(NF+1)=0 }; printf "%d.%d.%d", $1, $2, $3 }')"
           # Builds that skip signing (forks, no SignPath setup) get a placeholder.
           publisher="${PUBLISHER:-CN=aTrain unsigned build}"
-          # Only tag runs with a SignPath publisher get signed. Every other build
+          # Only tag runs with the full SignPath setup get signed. Every other build
           # carries Microsoft's marker for unsigned packages, without which
           # Windows refuses to install it, even with Add-AppxPackage -AllowUnsigned.
           # A signed package must not carry it.
-          if [[ "$GITHUB_REF" != refs/tags/v* || -z "$PUBLISHER" ]]; then
+          if [[ "$SIGNED" != true ]]; then
             publisher="$publisher, OID.2.25.311729368913984317654407730594956997722=1"
           fi
           sed -e "s|{{VERSION}}|$normalized|g" -e "s|{{PUBLISHER}}|$publisher|g" \
