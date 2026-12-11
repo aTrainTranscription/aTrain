@@ -69,7 +69,25 @@
   </branding>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="1.5.0" date="2026-09-21" />
+    <release version="1.5.0" date="2026-12-11">
+      <url type="details">https://github.com/aTrainTranscription/aTrain/releases/tag/v1.5.0</url>
+      <description>
+        <p>A major release with new models, better transcription quality, improved speaker detection and many fixes.</p>
+        <ul>
+          <li>New models: CrisperWhisper v2 for verbatim transcription and KB-Whisper Swedish</li>
+          <li>Better speaker detection: speaker changes split sentences more accurately, with fewer overlaps</li>
+          <li>Speaker detection frees GPU memory when it is done</li>
+          <li>Phone-quality speech is no longer dropped</li>
+          <li>Fixed text passages going missing in long segments</li>
+          <li>SRT subtitles follow the Netflix guidelines</li>
+          <li>New NVivo output format</li>
+          <li>Downloaded models are checked against pinned file hashes</li>
+          <li>Telemetry of bundled libraries is switched off</li>
+          <li>aTrain asks before deleting a model or a transcription</li>
+          <li>Clearer error messages and many stability fixes</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.2" date="2026-02-12">
       <description>
         <p
