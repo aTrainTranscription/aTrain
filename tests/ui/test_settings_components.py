@@ -15,10 +15,14 @@ each one is mounted there exactly as a user sees it (rather than in a
 synthetic test page), which keeps the test environment honest.
 """
 
-import aTrain_core.transcribe  # noqa: F401  pre-import so the splash import is instant
+import asyncio
+from pathlib import Path
+
+import aTrain_core.transcribe  # pre-import so the splash import is instant
 import pytest
 from aTrain.components.settings import model as model_component
-from nicegui import app, ui
+from aTrain.utils import transcription
+from nicegui import app, core, run, ui
 from nicegui.testing import User
 
 # app.storage.general is cleared between tests by NiceGUI's own
@@ -223,3 +227,98 @@ async def test_model_removed_and_replaced_across_reloads(dynamic_models, create_
     await third.should_see("Select Language", retries=100)
     assert app.storage.general["model"] == "base"
     assert app.storage.general["language"] == "auto-detect"
+
+
+async def test_run_pipeline_uses_initiating_tab_selections_across_tabs(
+    monkeypatch, dynamic_models, create_user
+):
+    dynamic_models.extend(["tiny", "base"])
+
+    tab_a = create_user()
+    await tab_a.open("/")
+    await tab_a.should_see("Select Language", retries=100)
+
+    tab_b = create_user()
+    await tab_b.open("/")
+    await tab_b.should_see("Select Language", retries=100)
+
+    # Change model and language in Tab B; Tab A still shows tiny + auto-detect.
+    next(iter(tab_b.find(marker="select_model").elements)).set_value("base")
+    next(iter(tab_b.find(marker="select_language").elements)).set_value("en")
+    assert app.storage.general["model"] == "base"
+    assert app.storage.general["language"] == "en"
+    assert next(iter(tab_a.find(marker="select_model").elements)).value == "tiny"
+    assert next(iter(tab_a.find(marker="select_language").elements)).value == "auto-detect"
+
+    validated: list[tuple[str | None, str | None]] = []
+    settings_seen: list[tuple[str | None, str | None]] = []
+    done = asyncio.Event()
+
+    async def fake_materialise(self, directory, filename):
+        return directory / filename
+
+    async def fake_cpu_bound(func, *args, **kwargs):
+        return "file-id"
+
+    def fake_check(filename, model, language, device):
+        validated.append((model, language))
+
+    def fake_settings(**kwargs):
+        settings_seen.append((kwargs["model"], kwargs["language"]))
+        return kwargs
+
+    def fake_finished(file_id):
+        done.set()
+
+    for name, value in (
+        ("dialog_process", lambda progress: None),
+        ("close_dialog_process", lambda: None),
+        ("dialog_error", lambda *a, **kw: done.set()),
+        ("dialog_finished", fake_finished),
+        ("check_inputs_transcribe", fake_check),
+        ("Settings", fake_settings),
+    ):
+        monkeypatch.setattr(transcription, name, value)
+    monkeypatch.setattr(transcription.UploadPayload, "materialise", fake_materialise)
+    monkeypatch.setattr(
+        aTrain_core.transcribe, "prepare_transcription", lambda path: (path, "file-id", "ts")
+    )
+    monkeypatch.setattr(run, "cpu_bound", fake_cpu_bound)
+
+    # Start via Tab A's upload widget (real handle_event / slot dispatch path).
+    tab_a_upload = next(e for e in tab_a.client.elements.values() if isinstance(e, ui.upload))
+    await tab_a_upload.handle_uploads(
+        [ui.upload.SmallFileUpload(name="sample.mp3", content_type="audio/mpeg", _data=b"")]
+    )
+    await asyncio.wait_for(done.wait(), timeout=5)
+
+    # Also verify the native-picker entry point invoked in Tab A's context.
+    with tab_a:
+        await transcription.start_transcription_from_path(Path("sample.mp3"), "sample.mp3")
+
+    # Verify Tab B uses its own displayed selections.
+    done.clear()
+    tab_b_upload = next(e for e in tab_b.client.elements.values() if isinstance(e, ui.upload))
+    await tab_b_upload.handle_uploads(
+        [ui.upload.SmallFileUpload(name="sample.mp3", content_type="audio/mpeg", _data=b"")]
+    )
+    await asyncio.wait_for(done.wait(), timeout=5)
+
+    # Without an active page slot, run_pipeline falls back to app.storage.general cleanly.
+    await transcription.run_pipeline(
+        transcription.UploadPayload(name="sample.mp3", path=Path("sample.mp3"))
+    )
+
+    assert core.script_mode is False
+    assert validated == [
+        ("tiny", "auto-detect"),
+        ("tiny", "auto-detect"),
+        ("base", "en"),
+        ("base", "en"),
+    ]
+    assert settings_seen == [
+        ("tiny", "auto-detect"),
+        ("tiny", "auto-detect"),
+        ("base", "en"),
+        ("base", "en"),
+    ]

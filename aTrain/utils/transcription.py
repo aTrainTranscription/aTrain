@@ -13,9 +13,10 @@ from aTrain.utils.archive import delete_transcription
 from aTrain.utils.keep_awake import keep_awake
 from aTrain_core.settings import ComputeType, Device, Settings, check_inputs_transcribe
 from aTrain_core.watchdog import watched_manager
-from nicegui import app, events, run, ui
+from nicegui import ElementFilter, app, events, run, ui
 from nicegui.run import SubprocessException
 from nicegui.run import setup as setup_process_pool
+from nicegui.slot import Slot
 
 
 class State(TypedDict):
@@ -80,6 +81,14 @@ async def run_pipeline(payload: UploadPayload):
         # is on disk yet. Reading through to the live storage would also let a user
         # switching the model mid-upload retarget a run that is already under way.
         state = cast(State, dict(app.storage.general))
+        # Model and language use one-way bindings (#410), so another open tab
+        # can update shared storage without changing what this tab displays.
+        # Read both selections from the initiating page when triggered from UI.
+        if Slot.get_stack():
+            for select in ElementFilter(marker="select_model", kind=ui.select):
+                state["model"] = select.value
+            for select in ElementFilter(marker="select_language", kind=ui.select):
+                state["language"] = select.value
         try:
             device = Device.GPU if state.get("GPU") else Device.CPU
             # Validate first: it needs nothing but the name and the settings, and
