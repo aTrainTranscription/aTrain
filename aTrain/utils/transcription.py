@@ -11,6 +11,7 @@ from aTrain.components.dialogs.finished import dialog_finished
 from aTrain.components.dialogs.process import close_dialog_process, dialog_process
 from aTrain.utils.archive import delete_transcription
 from aTrain.utils.keep_awake import keep_awake
+from aTrain.utils.models import read_transcription_models
 from aTrain_core.settings import ComputeType, Device, Settings, check_inputs_transcribe
 from aTrain_core.watchdog import watched_manager
 from nicegui import ElementFilter, app, events, run, ui
@@ -91,6 +92,11 @@ async def run_pipeline(payload: UploadPayload):
                 state["language"] = select.value
         try:
             device = Device.GPU if state.get("GPU") else Device.CPU
+            # A tab opened before a model was removed can still show it. Validation
+            # only checks the registry, so the engine would download it again.
+            model = state.get("model")
+            if model is not None and model not in read_transcription_models():
+                raise ValueError(f"Model '{model}' is no longer installed. Please reload the page.")
             # Validate first: it needs nothing but the name and the settings, and
             # rejecting a wrong model or language should not cost a directory and
             # a full copy of the upload beforehand.

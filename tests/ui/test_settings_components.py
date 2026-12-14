@@ -152,6 +152,7 @@ def dynamic_models(monkeypatch):
     """Mutable model list so a test can add or remove models between page loads."""
     available: list[str] = []
     monkeypatch.setattr(model_component, "read_transcription_models", lambda: list(available))
+    monkeypatch.setattr(transcription, "read_transcription_models", lambda: list(available))
     return available
 
 
@@ -252,6 +253,7 @@ async def test_run_pipeline_uses_initiating_tab_selections_across_tabs(
 
     validated: list[tuple[str | None, str | None]] = []
     settings_seen: list[tuple[str | None, str | None]] = []
+    errors: list[str] = []
     done = asyncio.Event()
 
     async def fake_materialise(self, directory, filename):
@@ -270,10 +272,14 @@ async def test_run_pipeline_uses_initiating_tab_selections_across_tabs(
     def fake_finished(file_id):
         done.set()
 
+    def fake_error(error, *args, **kwargs):
+        errors.append(error)
+        done.set()
+
     for name, value in (
         ("dialog_process", lambda progress: None),
         ("close_dialog_process", lambda: None),
-        ("dialog_error", lambda *a, **kw: done.set()),
+        ("dialog_error", fake_error),
         ("dialog_finished", fake_finished),
         ("check_inputs_transcribe", fake_check),
         ("Settings", fake_settings),
@@ -322,3 +328,26 @@ async def test_run_pipeline_uses_initiating_tab_selections_across_tabs(
         ("base", "en"),
         ("base", "en"),
     ]
+    assert errors == []
+
+    # A model removed after Tab A loaded must not be downloaded again from Tab A.
+    dynamic_models.remove("tiny")
+    done.clear()
+    await tab_a_upload.handle_uploads(
+        [ui.upload.SmallFileUpload(name="sample.mp3", content_type="audio/mpeg", _data=b"")]
+    )
+    await asyncio.wait_for(done.wait(), timeout=5)
+    assert len(errors) == 1 and "no longer installed" in errors[0]
+    assert len(settings_seen) == 4
+
+    # A language picked in Tab A is stored with Tab A's model, not Tab B's.
+    tab_a_model = next(iter(tab_a.find(marker="select_model").elements))
+    tab_a_language = next(iter(tab_a.find(marker="select_language").elements))
+    tab_a_language.set_value("fr")
+    assert (app.storage.general["model"], app.storage.general["language"]) == ("tiny", "fr")
+
+    # Switching Tab A's model keeps Tab A's language, even after Tab B saved another one.
+    next(iter(tab_b.find(marker="select_language").elements)).set_value("en")
+    tab_a_model.set_value("base")
+    assert tab_a_language.value == "fr"
+    assert (app.storage.general["model"], app.storage.general["language"]) == ("base", "fr")
