@@ -11,6 +11,7 @@ from typing import cast
 import aTrain_core.transcribe  # noqa: F401  pre-import so the splash import is instant
 from aTrain.utils import transcription
 from aTrain.utils.transcription import start_transcription, start_transcription_from_path
+from aTrain_core.load_resources import get_model
 from nicegui import app, events, ui
 from nicegui.testing import User
 
@@ -37,10 +38,16 @@ CHEAP_SETTINGS = {
 
 async def test_transcribe_through_ui(user: User):
     """Browser-upload path (Windows/macOS): NiceGUI hands us an upload event."""
+    # The model list shows only models on disk, and run_pipeline rejects any
+    # other, so fetch tiny before the page renders.
+    get_model("tiny")
     await user.open("/")
-    # The UI settings components write into app.storage.general; set them
-    # directly to force the cheap path (tiny model, CPU) over the UI default.
+    await user.should_see("Select Language", retries=100)
+    # Set the cheap path (tiny model, CPU) over the UI default. Model and language
+    # come from this page's selects (#410), the rest from app.storage.general.
     app.storage.general.update(CHEAP_SETTINGS)
+    user.find(marker="select_model").elements.pop().set_value(CHEAP_SETTINGS["model"])
+    user.find(marker="select_language").elements.pop().set_value(CHEAP_SETTINGS["language"])
     # start_transcription is exactly what the upload handler calls. Build a
     # *real* UploadEventArguments rather than a stand-in: a hand-rolled double
     # freezes whatever attribute names NiceGUI happened to use when it was
