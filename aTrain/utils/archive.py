@@ -97,8 +97,8 @@ def download_file_directory(file_id) -> None:
         if not os.path.exists(directory_zip):
             # from https://stackabuse.com/creating-a-zip-archive-of-a-directory-in-python/
             with zipfile.ZipFile(directory_zip, "w") as zipf:
-                for root, _dirs, files in os.walk(directory):
-                    for file in files:
+                for root, _dirs, filenames in os.walk(directory):
+                    for file in filenames:
                         zipf.write(
                             os.path.join(root, file),
                             os.path.relpath(os.path.join(root, file), TRANSCRIPT_DIR),
