@@ -9,7 +9,8 @@ def input_model():
         ui.label("Select Model").classes("font-bold text-dark text-md")
         ui.separator()
         options = get_model_options()
-        with ui.select(options=options).classes("w-full") as input:
+        state = app.storage.general
+        with ui.select(options=options, value=state.get("model")).classes("w-full") as input:
             input.classes("w-full")
             input.props("filled bg-color=gray-100 color=dark")
             input.mark("select_model")
@@ -20,7 +21,10 @@ def input_model():
                 input.props('label="No models yet"')
                 input.props('hint="Download one under Models"')
 
-    input.bind_value(app.storage.general, "model")
+    # One-way binding: pushing shared storage updates back into older clients
+    # whose options lack a newly added model resets their select to None and
+    # ping-pongs updates across clients into a RecursionError (#410).
+    input.bind_value_to(state, "model")
     input.on_value_change(update_language_options)
 
 
