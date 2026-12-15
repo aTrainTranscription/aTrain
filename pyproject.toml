@@ -16,7 +16,7 @@ authors = [
 dynamic = ["version"]
 readme = "README.md"
 license = "AGPL-3.0-or-later"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 
 dependencies = [
   # Engine (formerly aTrain_core's own dependencies; consolidated post-monorepo merge)
@@ -37,11 +37,19 @@ dependencies = [
   # load_resources.py imports httpx directly; it also arrives through huggingface-hub.
   "httpx>=0.28.1",
   "werkzeug==3.1.9",
-  "torch==2.9.1+cu128; sys_platform == 'win32'",
-  "torch==2.9.1; sys_platform != 'win32'",
+  # Windows torch 2.9+ cu128 builds dropped Pascal (sm_61) kernels, breaking GPU
+  # speaker detection on GTX 10xx cards (#421). Windows 2.8.0+cu128 is built for
+  # sm_61 through Blackwell (sm_120). Linux cu128 builds already lack Pascal
+  # from 2.8 on (sm_70+), so this does not help the Flatpak. Stay on CUDA 12:
+  # ctranslate2 links against CUDA 12 (see 1ebdd99). torch 2.8 has no cp314
+  # wheels.
+  "torch==2.8.0+cu128; sys_platform == 'win32'",
+  "torch==2.8.0; sys_platform != 'win32'",
   # torchaudio must match torch (ABI-coupled); keep in lockstep with the pins above.
-  "torchaudio==2.9.1+cu128; sys_platform == 'win32'",
-  "torchaudio==2.9.1; sys_platform != 'win32'",
+  "torchaudio==2.8.0+cu128; sys_platform == 'win32'",
+  "torchaudio==2.8.0; sys_platform != 'win32'",
+  # torchcodec is ABI-coupled to torch too (0.7 <-> torch 2.8), pulled in by pyannote.
+  "torchcodec==0.7.0",
   "typer==0.29.3",
   "platformdirs==4.14.10",
   "jiwer==4.0.0",

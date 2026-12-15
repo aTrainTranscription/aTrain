@@ -34,7 +34,7 @@ COPY aTrain/version.py aTrain/version.py
 #   UV_COMPILE_BYTECODE=1    — pre-compile .pyc on install for faster startup.
 #   UV_PYTHON_DOWNLOADS=never — use the system Python from this image, do not
 #                              let uv fetch its own interpreter.
-#   UV_HTTP_TIMEOUT=300      — the Linux lock pins torch==2.9.1+cu128, which
+#   UV_HTTP_TIMEOUT=300      — the Linux lock pins torch==2.8.0+cu128, which
 #                              pulls the large nvidia-*-cu12 CUDA wheels (cublas
 #                              ~570 MiB, cusparselt ~270 MiB) from
 #                              download.pytorch.org. The default per-request
