@@ -10,7 +10,7 @@ landingURL: "https://business-analytics.uni-graz.at/en/research/atrain/"
 softwareVersion: "1.5.0"
 releaseDate: "2026-12-11"
 
-logo: logo.png
+logo: logo.svg
 
 platforms:
   - windows
