@@ -1,7 +1,7 @@
 from aTrain.components.dialogs.delete import dialog_delete
 from aTrain.components.dialogs.license import dialog_crisperwhisper_license
 from aTrain.layouts.base import base_layout
-from aTrain.utils.models import download_model, read_model_metadata, remove_model
+from aTrain.utils.models import delete_model, download_model, read_model_metadata
 from aTrain_core.globals import is_packaged_model
 from nicegui import ui
 
@@ -78,7 +78,7 @@ def page():
                                             lambda m=model: dialog_delete(
                                                 "Are you sure you want to delete the model "
                                                 f"{m.get('display_name', m['model'])} ({m['size']})?",
-                                                lambda: remove_model(m["model"]),
+                                                lambda: delete_model(m["model"]),
                                             )
                                         )
                                     else:

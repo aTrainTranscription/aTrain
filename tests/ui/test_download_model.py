@@ -102,3 +102,55 @@ async def test_failed_download_removes_the_folder_it_created(models_dir, monkeyp
     await models.download_model("large-v3-turbo")
 
     assert not (models_dir / "large-v3-turbo").exists(), "the failed download left its folder"
+
+
+async def test_second_download_is_refused_while_one_runs(models_dir, monkeypatch):
+    # After a page reload the running download has no dialog any more; a second
+    # one into the same folder must not start.
+    started, release, calls, notes = asyncio.Event(), asyncio.Event(), [], []
+
+    async def running_download(func, *args, model, **kwargs):
+        calls.append(model)
+        started.set()
+        await release.wait()
+        return models_dir / model
+
+    monkeypatch.setattr(models, "check_internet", _online)
+    monkeypatch.setattr(run, "cpu_bound", running_download)
+    monkeypatch.setattr(ui, "notify", lambda message, **kwargs: notes.append(message))
+
+    first = asyncio.create_task(models.download_model("small"))
+    await started.wait()
+    try:
+        await asyncio.wait_for(models.download_model("small"), timeout=5)
+    except TimeoutError:
+        pass  # the second download started and waits like the first one
+    release.set()
+    await first
+
+    assert calls == ["small"], "a second download started"
+    assert notes == ["Please wait until the small model has finished downloading."]
+    assert models.downloading is None
+
+
+async def test_finished_download_keeps_its_folder_when_the_page_is_gone(models_dir, monkeypatch):
+    # The page reloads while the download runs (e.g. a model was deleted in a
+    # second dialog), so closing the download dialog afterwards fails.
+    async def finished_download(func, *args, model, **kwargs):
+        (models_dir / model).mkdir()
+        (models_dir / model / "model.bin").touch()
+        return models_dir / model
+
+    def page_gone():
+        raise RuntimeError("The parent element this slot belongs to has been deleted.")
+
+    monkeypatch.setattr(models, "check_internet", _online)
+    monkeypatch.setattr(run, "cpu_bound", finished_download)
+    monkeypatch.setattr(models, "close_dialog_download", page_gone)
+
+    with pytest.raises(RuntimeError):
+        await models.download_model("large-v3-turbo")
+
+    assert (models_dir / "large-v3-turbo" / "model.bin").is_file(), (
+        "the finished download was deleted"
+    )
