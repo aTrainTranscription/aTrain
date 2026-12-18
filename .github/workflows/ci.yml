@@ -31,11 +31,15 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Detect docs-only changes
-        # The e2e jobs below take long and download models. A PR that only
-        # touches Markdown or docs/ cannot change their outcome, so they skip.
-        # Pushes to develop/main always run everything. A skipped job counts
-        # as passed for required status checks.
+      - name: Detect changes that affect the e2e jobs
+        # The e2e jobs below take long and download models. They install the
+        # project and run tests/, so only the paths in the list below can
+        # change their outcome; a PR that touches nothing else skips them.
+        # Markdown inside those paths does not count. Extend the list when
+        # the tests start to depend on a new path. Pushes to develop/main
+        # always run everything. A skipped job counts as passed for required
+        # status checks. The e2e jobs skip only on an explicit code=false, so
+        # if this job fails they run instead of silently skipping.
         id: filter
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -44,11 +48,13 @@ jobs:
           fi
           # Own command, so a failing diff fails the job instead of skipping.
           files=$(git diff --name-only HEAD^1 HEAD)
-          code=$(echo "$files" | grep -vE '(\.md$|^docs/)' || true)
+          code=$(echo "$files" \
+            | grep -E '^(aTrain/|aTrain_core/|tests/|scripts/|pyproject\.toml$|uv\.lock$|MANIFEST\.in$|\.github/workflows/ci\.yml$)' \
+            | grep -vE '\.md$' || true)
           if [ -n "$code" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Docs-only change, skipping e2e jobs."
+            echo "No change to the app, engine or tests, skipping e2e jobs."
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -181,7 +187,7 @@ jobs:
   e2e:
     name: e2e (core pipeline)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -214,6 +220,8 @@ jobs:
 
   e2e-crisper:
     name: e2e (CrisperWhisper word timestamps)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -252,7 +260,7 @@ jobs:
   e2e-app:
     name: e2e (app, full stack)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -294,7 +302,7 @@ jobs:
   e2e-browser:
     name: e2e (real browser, Chromium)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
