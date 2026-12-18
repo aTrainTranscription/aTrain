@@ -33,6 +33,9 @@ def _seed(root, *names):
         (root / name).mkdir()
 
 
+LONG_NAME = "A_very_long_file_name_without_any_spaces_0123456789_0123456789_0123456789.mp3"
+
+
 @pytest.fixture
 def show_recorder(monkeypatch):
     """Replace open_file_directory with a recorder so the test doesn't
@@ -105,6 +108,16 @@ async def test_archive_renders_with_empty_metadata_file(user: User, archive_root
     await user.should_see("emptyMeta")
 
 
+async def test_archive_file_name_wraps_inside_a_long_word(user: User, archive_root):
+    # The `user` fixture does not compute a layout, so this test checks for the class
+    # wrap-anywhere and not for pixel positions.
+    _seed(archive_root, f"2024-01-01-10-00-00-{LONG_NAME}")
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    name_label = user.find(kind=ui.label, content=LONG_NAME).elements.pop()
+    assert "wrap-anywhere" in name_label.classes
+
+
 # --- per-row delete (asks first) -------------------------------------------
 
 
@@ -121,6 +134,18 @@ async def test_archive_row_delete_button_asks_before_deleting(user: User, archiv
     question = user.find(kind=ui.label, content="Are you sure you want to delete").elements.pop()
     assert "recordingA" in question.text
     assert [p.name for p in archive_root.iterdir()] == ["2024-01-01-10-00-00-recordingA"]
+
+
+async def test_archive_row_delete_question_wraps_inside_a_long_word(user: User, archive_root):
+    # The question of the delete dialog contains the file name. Without wrap-anywhere a long
+    # name was wider than the dialog card.
+    _seed(archive_root, f"2024-01-01-10-00-00-{LONG_NAME}")
+    await user.open("/archive")
+    await user.should_see("Archive", retries=100)
+    user.find("delete").click()
+    await user.should_see("Are you sure you want to delete")
+    question = user.find(kind=ui.label, content="Are you sure you want to delete").elements.pop()
+    assert "wrap-anywhere" in question.classes
 
 
 async def test_archive_row_delete_confirm_removes_directory(user: User, archive_root):
