@@ -42,7 +42,8 @@ def page():
                         grid.classes("w-full items-center")
                         ui.label(str(i + 1)).classes("text-medium")
                         ui.label(str(transcription["timestamp"])).classes("font-light")
-                        ui.label(transcription["filename"]).classes("font-light")
+                        # wrap-anywhere: a long file name without spaces must wrap.
+                        ui.label(transcription["filename"]).classes("font-light wrap-anywhere")
                         with ui.row():
                             btn_open = ui.button(
                                 "download" if app.native.main_window is None else "open",

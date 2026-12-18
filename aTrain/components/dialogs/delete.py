@@ -6,7 +6,8 @@ from nicegui import ui
 def dialog_delete(question: str, on_confirm: Callable[[], object]):
     with ui.dialog(value=True) as dialog, ui.card().classes("p-8"):
         dialog.props("persistent")
-        ui.label(question)
+        # wrap-anywhere: a long file name in the question must wrap.
+        ui.label(question).classes("wrap-anywhere")
         ui.separator()
         with ui.row().classes("w-full justify-end"):
             btn_cancel = ui.button("Cancel", color="gray-100").on_click(dialog.close)
