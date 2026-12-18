@@ -142,3 +142,17 @@ def test_an_exception_that_takes_no_marker_is_still_logged(log_file):
     event_log.log_unhandled_exception(FrozenError("boom"))
 
     assert "ERROR unhandled_exception error='boom'" in log_file.read_text(encoding="utf-8")
+
+
+def test_without_url_queries_cuts_the_signature_of_a_download_url():
+    text = "error sending request for url (https://cdn.example/xorbs/abc?Policy=p&Signature=s)"
+
+    assert event_log.without_url_queries(text) == (
+        "error sending request for url (https://cdn.example/xorbs/abc)"
+    )
+
+
+def test_without_url_queries_keeps_other_text():
+    text = "Is it complete? See https://huggingface.co/org/m/tree/abc, then 'retry'."
+
+    assert event_log.without_url_queries(text) == text
