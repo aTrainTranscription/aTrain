@@ -112,3 +112,28 @@ aTrain, and on the file server when `Documents` is redirected there, is
 therefore a requirement on the deploying organisation; aTrain cannot enforce
 it. For deleting transcripts when a machine is decommissioned, see
 [Uninstalling aTrain](../uninstall.md).
+
+## Malware scanning
+
+aTrain does not scan the recordings it is given. It relies on the antivirus
+software on the machine instead, such as Microsoft Defender on Windows:
+
+- Antivirus software needs current signatures. aTrain can run without network
+  access, while an organisation already updates, configures and monitors its
+  antivirus software centrally.
+- aTrain does not execute a recording. It only passes the file to its audio
+  decoder.
+- A recording is a file on disk before aTrain decodes it. An upload is
+  written to the temporary folders described above and a picked file is read
+  where it is, so antivirus software with real-time protection can check it.
+
+Antivirus software with real-time protection on every machine that runs
+aTrain is therefore a requirement on the deploying organisation; aTrain
+cannot enforce it. In network mode the uploads of all users are written on
+the machine that runs aTrain, so the antivirus software has to run there.
+
+One setup was tested: Windows 11 with Microsoft Defender and its real-time
+protection switched on. The EICAR test file was uploaded to aTrain in browser
+mode as `eicar.mp3`. Defender reported the file when aTrain wrote it to its
+temporary folder and quarantined it five seconds later. aTrain showed an
+error and no transcript.
