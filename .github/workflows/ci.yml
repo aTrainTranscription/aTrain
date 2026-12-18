@@ -38,7 +38,8 @@ jobs:
         # Markdown inside those paths does not count. Extend the list when
         # the tests start to depend on a new path. Pushes to develop/main
         # always run everything. A skipped job counts as passed for required
-        # status checks.
+        # status checks. The e2e jobs skip only on an explicit code=false, so
+        # if this job fails they run instead of silently skipping.
         id: filter
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -186,7 +187,7 @@ jobs:
   e2e:
     name: e2e (core pipeline)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -220,7 +221,7 @@ jobs:
   e2e-crisper:
     name: e2e (CrisperWhisper word timestamps)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -259,7 +260,7 @@ jobs:
   e2e-app:
     name: e2e (app, full stack)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -301,7 +302,7 @@ jobs:
   e2e-browser:
     name: e2e (real browser, Chromium)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
