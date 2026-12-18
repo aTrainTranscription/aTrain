@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import re
 import shutil
 from functools import partial
 from importlib.resources import files
@@ -56,12 +57,31 @@ def download_model(model_path: Path, model_info: dict, progress: DictProxy | Non
             max_workers=1,
         )
     except (httpx.TransportError, LocalEntryNotFoundError) as e:
-        raise ConnectionError(
-            f"No connection to Hugging Face ({e}). Check the internet connection and start the download again."
-        ) from e
+        raise _no_connection(e) from e
+    except RuntimeError as e:
+        # hf_xet has no error class for a lost connection. It raises a RuntimeError
+        # with this text, which names the signed URL of the file.
+        if "error sending request" not in str(e):
+            raise
+        raise _no_connection(e) from e
     finally:
         file_download.http_get = original_http_get
         file_download.xet_get = original_xet_get
+
+
+def _no_connection(error: Exception) -> ConnectionError:
+    return ConnectionError(
+        f"No connection to Hugging Face ({without_url_queries(str(error))}). "
+        "Check the internet connection and start the download again."
+    )
+
+
+def without_url_queries(text: str) -> str:
+    """Cut the query, the part after "?", from every URL in an error text.
+
+    The query of a signed download URL holds its signature and a session id.
+    """
+    return re.sub(r"(https?://[^\s?'\")]+)\?[^\s'\")]*", r"\1", text, flags=re.IGNORECASE)
 
 
 def get_model(model: str, progress: DictProxy | None = None) -> Path:

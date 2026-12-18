@@ -18,6 +18,7 @@ from huggingface_hub import file_download
 from huggingface_hub.errors import LocalEntryNotFoundError
 
 MODEL_INFO = {"repo_id": "aTrain-core/test", "revision": "abc", "repo_size": 10}
+SIGNED_URL = "https://cdn.example/xorbs/abc?Policy=p&Signature=s"
 
 
 @pytest.fixture
@@ -100,14 +101,63 @@ def test_download_model_reports_a_network_failure_as_no_connection(tmp_path, mon
     assert error.value.__cause__ is failure
 
 
-def test_download_model_passes_other_errors_through(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(ValueError("bad revision"), id="value-error"),
+        pytest.param(RuntimeError("Data processing error"), id="other-runtime-error"),
+    ],
+)
+def test_download_model_passes_other_errors_through(tmp_path, monkeypatch, failure):
     def broken(**kw):
-        raise ValueError("bad revision")
+        raise failure
 
     monkeypatch.setattr(load_resources, "snapshot_download", broken)
 
-    with pytest.raises(ValueError, match="bad revision"):
+    with pytest.raises(type(failure), match=str(failure)):
         load_resources.download_model(tmp_path, MODEL_INFO)
+
+
+def test_download_model_reports_a_lost_xet_connection_without_the_signed_url(tmp_path, monkeypatch):
+    """hf_xet has no error class for a lost connection. Its RuntimeError names the signed URL."""
+    failure = RuntimeError(f"Task error: error sending request for url ({SIGNED_URL})")
+
+    def offline(**kw):
+        raise failure
+
+    monkeypatch.setattr(load_resources, "snapshot_download", offline)
+
+    with pytest.raises(ConnectionError, match=r"^No connection to Hugging Face") as error:
+        load_resources.download_model(tmp_path, MODEL_INFO)
+
+    assert "url (https://cdn.example/xorbs/abc)" in str(error.value)
+    assert error.value.__cause__ is failure
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            f"error sending request for url ({SIGNED_URL})",
+            "error sending request for url (https://cdn.example/xorbs/abc)",
+            id="in-parentheses",
+        ),
+        pytest.param(
+            "first 'https://a.example/x?S=1' then https://b.example/y?T=2",
+            "first 'https://a.example/x' then https://b.example/y",
+            id="two-urls",
+        ),
+        pytest.param("HTTPS://cdn.example/x?Signature=s", "HTTPS://cdn.example/x", id="capitals"),
+    ],
+)
+def test_without_url_queries_cuts_the_query(text, expected):
+    assert load_resources.without_url_queries(text) == expected
+
+
+def test_without_url_queries_keeps_other_text():
+    text = "Is it complete? See https://huggingface.co/org/m/tree/abc, then 'retry'."
+
+    assert load_resources.without_url_queries(text) == text
 
 
 # --- get_model: leftovers of the Hub's local_dir bookkeeping ----------------
