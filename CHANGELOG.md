@@ -35,3 +35,4 @@ Older releases are listed on the [GitHub releases page](https://github.com/aTrai
 - Speaker sentence cues.
 - Model download progress on the Xet path.
 - large-v3-turbo reachable in slim builds.
+- A lost connection during a Xet download shows "No connection to Hugging Face" without the signed download URL.
