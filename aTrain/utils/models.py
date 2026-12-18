@@ -101,7 +101,38 @@ def model_languages(model: str) -> dict:
     return languages_dict
 
 
+# The model that is downloading. A page reload does not stop a download, so this
+# lives here and not on the page: a second download into the same folder, or a
+# delete that reloads the page, must wait until it is done.
+downloading: str | None = None
+
+
+def notify_downloading() -> None:
+    ui.notify(f"Please wait until the {downloading} model has finished downloading.")
+
+
 async def download_model(model: str):
+    global downloading
+    if downloading:
+        notify_downloading()
+        return
+    downloading = model
+    try:
+        await _download_model(model)
+    finally:
+        downloading = None
+
+
+def delete_model(model: str) -> bool:
+    """Remove a model, unless a download runs. False tells the dialog not to reload."""
+    if downloading:
+        notify_downloading()
+        return False
+    remove_model(model)
+    return True
+
+
+async def _download_model(model: str):
     # On failure, remove only a folder this download created and leave one that
     # was there before, such as a model copied by hand (#334). get_model() itself
     # discards a folder that fails its checksums after a download.
@@ -116,8 +147,6 @@ async def download_model(model: str):
                 result = await run.cpu_bound(get_model, model=model, progress=progress)
             if result is None:
                 raise asyncio.CancelledError()
-            close_dialog_download()
-            ui.navigate.reload()
 
         except (BrokenProcessPool, asyncio.CancelledError):
             # See run_pipeline: on quit, run.tear_down() kills the worker after this.
@@ -140,6 +169,12 @@ async def download_model(model: str):
                 remove_model(model)
             close_dialog_download()
             dialog_error(str(e), traceback.format_exc())
+
+        else:
+            # Outside the try: the page may be gone by now (it reloaded while the
+            # download ran), and that must not count as a failed download.
+            close_dialog_download()
+            ui.navigate.reload()
 
 
 def check_internet() -> None:

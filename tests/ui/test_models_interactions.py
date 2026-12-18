@@ -197,6 +197,17 @@ async def test_delete_confirm_invokes_remove_model(mocked_models, user: User):
     assert remove_calls == ["large-v1"]
 
 
+async def test_delete_is_refused_while_a_model_downloads(mocked_models, monkeypatch, user: User):
+    # Two fast clicks open the download and the delete dialog together.
+    # Deleting would reload the page and orphan the running download.
+    _, remove_calls = mocked_models
+    monkeypatch.setattr(models_utils, "downloading", "tiny")
+    await _click_delete(user)
+    user.find("Confirm").click()
+    assert remove_calls == []
+    await user.should_see("Please wait until the tiny model has finished downloading.")
+
+
 async def test_delete_cancel_keeps_the_model(mocked_models, user: User):
     _, remove_calls = mocked_models
     await _click_delete(user)
