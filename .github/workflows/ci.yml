@@ -205,7 +205,7 @@ jobs:
           uv venv
           uv pip install \
             . \
-            "torch==2.9.1+cpu" "torchaudio==2.9.1+cpu" pytest pytest-asyncio \
+            "torch==2.8.0+cpu" "torchaudio==2.8.0+cpu" pytest pytest-asyncio \
             --extra-index-url https://download.pytorch.org/whl/cpu \
             --index-strategy unsafe-best-match
 
@@ -231,14 +231,14 @@ jobs:
 
       - name: Install aTrain engine deps (CPU torch) + pytest
         # Constrain every dependency to uv.lock so CI tests the shipped versions.
-        # The locked Linux pin torch==2.9.1 also admits the +cpu build.
+        # The locked Linux pin torch==2.8.0 also admits the +cpu build.
         run: |
           uv venv
           uv export --locked --no-emit-project --no-hashes --no-dev \
             --output-file "$RUNNER_TEMP/constraints.txt" > /dev/null
           uv pip install \
             . \
-            "torch==2.9.1+cpu" "torchaudio==2.9.1+cpu" pytest pytest-asyncio \
+            "torch==2.8.0+cpu" "torchaudio==2.8.0+cpu" pytest pytest-asyncio \
             --constraint "$RUNNER_TEMP/constraints.txt" \
             --extra-index-url https://download.pytorch.org/whl/cpu \
             --index-strategy unsafe-best-match
