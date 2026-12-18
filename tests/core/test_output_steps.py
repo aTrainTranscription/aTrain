@@ -1,5 +1,6 @@
 """Tests for the output steps in aTrain_core.outputs: unique file ids, logging,
-write_final_outputs and checkpoints."""
+write_final_outputs and checkpoints. Also for the names that
+aTrain_core.transcribe.prepare_transcription makes from the name of an upload."""
 
 import os
 from pathlib import Path
@@ -59,6 +60,27 @@ def transcript(speakers: bool) -> dict:
             segment["speaker"] = speaker
         segments.append(segment)
     return {"segments": segments}
+
+
+@pytest.mark.parametrize("name", ["../../../evil.mp3", "..\\..\\evil.mp3", "/etc/evil.mp3"])
+def test_path_parts_in_an_upload_name_stay_out_of_the_archive(tmp_path, monkeypatch, name):
+    """A browser upload sends its file name in the request, so the name can contain path
+    parts. Only the part after the last separator may appear in the name of the archive folder."""
+    from aTrain_core.transcribe import prepare_transcription
+
+    # The archive is three folders below tmp_path. A file written to "../../../" from the
+    # archive would still be inside tmp_path, where the last assertion finds it.
+    archive = tmp_path / "a" / "b" / "c" / "transcriptions"
+    monkeypatch.setattr(outputs, "TRANSCRIPT_DIR", archive)
+
+    safe_file, file_id, _ = prepare_transcription(Path(name))
+
+    # aTrain/utils/transcription.py copies the upload into a temp folder under this name.
+    assert safe_file.name == "evil.mp3"
+    assert file_id.endswith("-evil.mp")
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == [
+        archive / file_id / "log.txt"
+    ]
 
 
 def test_claim_file_id_adds_suffix_in_the_same_minute(archive):
