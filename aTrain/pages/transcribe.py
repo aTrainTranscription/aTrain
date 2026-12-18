@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from aTrain.components.dialogs.synced_folder import warn_if_synced
 from aTrain.components.settings.advanced import advanced_settings
 from aTrain.components.settings.file import input_file
 from aTrain.components.settings.language import input_language
@@ -55,3 +56,4 @@ async def page(client: Client):
     if not (FLATPAK or LINUX or MACOS) or app.native.main_window is None:
         file.on_upload(start_transcription)
     settings_btn.on_click(lambda: advanced_settings(open=True))
+    warn_if_synced()

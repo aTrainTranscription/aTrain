@@ -10,7 +10,10 @@ def transcribe():
     from aTrain.pages import transcribe
 
     yield transcribe
+    # Drop the package too: it keeps the old module as an attribute, so the next
+    # `from aTrain.pages import transcribe` would reuse it and never register "/".
     sys.modules.pop("aTrain.pages.transcribe", None)
+    sys.modules.pop("aTrain.pages", None)
 
 
 class DeletedClient:

@@ -38,3 +38,6 @@
 
 - question: "Where does aTrain store my transcriptions and downloaded models?"
   answer: "aTrain saves your past transcriptions and downloaded models in the 'aTrain' folder, located within your system's Documents directory."
+
+- question: "Can my transcriptions end up in the cloud?"
+  answer: "Not through aTrain. But if a sync tool backs up your Documents folder, it also uploads the 'aTrain' folder in it, transcriptions included. This happens with OneDrive's backup of Documents on Windows, 'Desktop & Documents Folders' in iCloud Drive on macOS, and similar Dropbox or Google Drive settings. On Windows, aTrain warns you at start if OneDrive syncs the folder. To keep transcriptions on your device, turn that sync off or set the ATRAIN_USER_DIR environment variable to a folder that is not synced."

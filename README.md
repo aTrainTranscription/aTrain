@@ -1,7 +1,7 @@
 <img src="docs/images/logo.svg" width="300" alt="aTrain logo">
 
 ## Accessible Transcription of Interviews
-aTrain is a tool for automatically transcribing speech recordings utilizing state-of-the-art machine learning models without uploading any data. It was developed by researchers at the Business Analytics and Data Science-Center at the University of Graz and tested by researchers from the Know-Center Graz.
+aTrain is a tool for automatically transcribing speech recordings utilizing state-of-the-art machine learning models without uploading any data (cloud sync of your Documents folder is the exception, see Privacy below). It was developed by researchers at the Business Analytics and Data Science-Center at the University of Graz and tested by researchers from the Know-Center Graz.
 
 ## Get aTrain
 <p>
@@ -34,7 +34,7 @@ aTrain has a speaker detection mode based on [pyannote.audio](https://github.com
 \
 **Privacy Preservation and GDPR compliance 🔒**
 \
-aTrain processes the provided speech recordings completely offline on your own device and does not send recordings or transcriptions to the internet. This helps researchers to maintain data privacy requirements arising from ethical guidelines or to comply with legal requirements such as the GDPR.
+aTrain processes the provided speech recordings completely offline on your own device and does not send recordings or transcriptions to the internet. This helps researchers to maintain data privacy requirements arising from ethical guidelines or to comply with legal requirements such as the GDPR. Note that cloud sync tools act independently of aTrain: if OneDrive (backup of Documents), iCloud (Desktop & Documents Folders), Dropbox or a similar tool syncs your Documents folder, it also uploads `Documents/aTrain`, transcripts included. On Windows, aTrain warns at start when OneDrive syncs this folder, until you choose "Do not warn again". To keep transcripts on your device, turn that sync off or set the `ATRAIN_USER_DIR` environment variable to a folder that is not synced.
 \
 \
 **Multi-language support 🌍**
