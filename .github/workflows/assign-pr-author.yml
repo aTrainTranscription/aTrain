@@ -1,0 +1,28 @@
+name: Assign PR author
+
+# pull_request_target (not pull_request) so that the token can write on pull
+# requests from forks. This is safe only because the job never checks out
+# or runs code from the pull request: it makes one API call with the PR number.
+# Do not add a checkout of the PR head or any step that executes PR content.
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  assign:
+    # Bots such as Dependabot cannot be assigned.
+    if: ${{ github.event.pull_request.user.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Assign the PR author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+        run: gh api --method POST "repos/$REPO/issues/$PR/assignees" -f "assignees[]=$AUTHOR" --silent
