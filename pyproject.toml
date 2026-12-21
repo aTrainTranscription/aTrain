@@ -25,7 +25,7 @@ dependencies = [
   "av<19",
   # CrisperWhisper v2 uses this Transformers-only path. Do not add its
   # CTranslate2 extra (a incompatible fork of Ctranslate2 used by faster-whisper):
-  "crisperwhisper[transformers]==2.1.0",
+  "crisperwhisper[transformers]==2.2.0",
   # 5.17 is the first release with Parakeet TDT, Qwen3-ASR and Canary support.
   "transformers==5.23.0",
   "pandas==3.1.2",
@@ -42,8 +42,8 @@ dependencies = [
   # torchaudio must match torch (ABI-coupled); keep in lockstep with the pins above.
   "torchaudio==2.9.1+cu128; sys_platform == 'win32'",
   "torchaudio==2.9.1; sys_platform != 'win32'",
-  "typer==0.29.3",
-  "platformdirs==4.14.10",
+  "typer==0.29.4",
+  "platformdirs==4.16.0",
   "jiwer==4.0.0",
 ]
 
