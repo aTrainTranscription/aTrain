@@ -266,6 +266,21 @@ def test_srt_document_writes_netflix_cues():
     assert cues == [(0.0, pytest.approx(1.1, abs=0.001), ["Wait… what?"])]
 
 
+@pytest.mark.parametrize(
+    ("start", "timestamp"),
+    [
+        (0.9994, "00:00:00,999"),
+        (0.9996, "00:00:01,000"),
+        (59.9996, "00:01:00,000"),
+        (3599.9996, "01:00:00,000"),
+    ],
+)
+def test_srt_document_carries_rounded_milliseconds(start, timestamp):
+    words = _words((start, start + 1.5, " Hello"))
+    document = srt_document([_segment(words)], "en")
+    assert document.startswith(f"1\n{timestamp} --> ")
+
+
 def test_word_pieces_spanning_long_silence_do_not_break_splitting():
     words = _words((0.0, 0.5, " in"), (0.5, 1.0, " those"), (1.0, 5.0, " da"), (5.0, 9.0, "ys"))
     cues = srt_cues([_segment(words)], "en")

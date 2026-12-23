@@ -445,10 +445,8 @@ def srt_cues(segments, language=None):
 
 
 def _srt_time(seconds):
-    return (
-        time.strftime("%H:%M:%S", time.gmtime(seconds))
-        + f",{round((seconds - int(seconds)) * 1000):03}"
-    )
+    whole_seconds, milliseconds = divmod(round(seconds * 1000), 1000)
+    return time.strftime("%H:%M:%S", time.gmtime(whole_seconds)) + f",{milliseconds:03}"
 
 
 def _srt_clean(text, profile):
