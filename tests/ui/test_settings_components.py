@@ -156,6 +156,46 @@ def dynamic_models(monkeypatch):
     return available
 
 
+async def test_first_transcription_uses_default_only_while_no_models_are_installed(
+    dynamic_models, user, monkeypatch
+):
+    await user.open("/")
+    await user.should_see("Select Model", retries=100)
+    selector = next(iter(user.find(marker="select_model").elements))
+    assert "large-v3-turbo" in selector.props["hint"]
+    settings_seen = []
+    errors = []
+
+    async def capture(func, *, settings):
+        settings_seen.append((settings.model, settings.language))
+        return settings.file_id
+
+    monkeypatch.setattr(run, "cpu_bound", capture)
+    monkeypatch.setattr(
+        aTrain_core.transcribe, "prepare_transcription", lambda path: (path, "file-id", "ts")
+    )
+    monkeypatch.setattr(transcription, "dialog_process", lambda progress: None)
+    monkeypatch.setattr(transcription, "close_dialog_process", lambda: None)
+    monkeypatch.setattr(transcription, "dialog_finished", lambda file_id: None)
+    monkeypatch.setattr(transcription, "dialog_error", lambda error, **kwargs: errors.append(error))
+    app.storage.general.update({"GPU": False, "compute_type": "int8"})
+    sample = Path(__file__).parents[1] / "fixtures" / "sample_short.mp3"
+    with user:
+        await transcription.start_transcription_from_path(sample, sample.name)
+
+    assert errors == []
+    assert settings_seen == [("large-v3-turbo", "auto-detect")]
+    assert app.storage.general["model"] is None
+    assert app.storage.general["language"] is None
+
+    # The empty selector belongs to a stale tab if another tab installed a model.
+    dynamic_models.append("tiny")
+    with user:
+        await transcription.start_transcription_from_path(sample, sample.name)
+    assert len(errors) == 1 and "reload" in errors[0]
+    assert len(settings_seen) == 1
+
+
 async def test_model_added_while_running_survives_reloads(dynamic_models, create_user):
     first = create_user()
     await first.open("/")
