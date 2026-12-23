@@ -12,6 +12,7 @@ from aTrain.components.dialogs.process import close_dialog_process, dialog_proce
 from aTrain.utils.archive import delete_transcription
 from aTrain.utils.keep_awake import keep_awake
 from aTrain.utils.models import read_transcription_models
+from aTrain_core.globals import REQUIRED_MODELS
 from aTrain_core.settings import ComputeType, Device, Settings, check_inputs_transcribe
 from aTrain_core.watchdog import watched_manager
 from nicegui import ElementFilter, app, events, run, ui
@@ -85,17 +86,24 @@ async def run_pipeline(payload: UploadPayload):
         # Model and language use one-way bindings (#410), so another open tab
         # can update shared storage without changing what this tab displays.
         # Read both selections from the initiating page when triggered from UI.
+        empty_model_selector = False
         if Slot.get_stack():
             for select in ElementFilter(marker="select_model", kind=ui.select):
                 state["model"] = select.value
+                empty_model_selector = not select.options
             for select in ElementFilter(marker="select_language", kind=ui.select):
                 state["language"] = select.value
         try:
             device = Device.GPU if state.get("GPU") else Device.CPU
-            # A tab opened before a model was removed can still show it. Validation
-            # only checks the registry, so the engine would download it again.
+            # Only an empty selector on a fresh install should trigger the engine's
+            # automatic download. Never re-download a removed model from a stale tab.
             model = state.get("model")
-            if model is not None and model not in read_transcription_models():
+            if model is None and empty_model_selector:
+                if read_transcription_models():
+                    raise ValueError("The available models have changed. Please reload the page.")
+                state["model"] = REQUIRED_MODELS[1]
+                state["language"] = "auto-detect"
+            elif model is not None and model not in read_transcription_models():
                 raise ValueError(f"Model '{model}' is no longer installed. Please reload the page.")
             # Validate first: it needs nothing but the name and the settings, and
             # rejecting a wrong model or language should not cost a directory and
